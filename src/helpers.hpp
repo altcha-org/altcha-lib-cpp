@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace altcha::helpers {
+
+// Hex encoding / decoding
+std::string              bufferToHex(const std::vector<uint8_t>& buf);
+std::vector<uint8_t>     hexToBuffer(const std::string& hex);
+
+// Check if hex string `data` starts with hex string `prefix`
+bool hexStartsWith(const std::string& data, const std::string& prefix);
+
+// Constant-time string comparison (both must be same length to return true)
+bool constantTimeEqual(const std::string& a, const std::string& b);
+
+// HMAC-SHA256 – returns hex-encoded digest
+std::string hmacSHA256(const std::string& key, const std::string& data);
+
+// Random bytes
+std::vector<uint8_t> randomBytes(size_t n);
+
+// Current time as unix timestamp in seconds
+int64_t nowSeconds();
+
+// Current time in milliseconds (monotonic)
+double nowMs();
+
+} // namespace altcha::helpers
