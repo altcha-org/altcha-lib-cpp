@@ -2,10 +2,10 @@
  * altcha CLI
  *
  * Usage:
- *   altcha <challenge.json> [threads] [--verify <solution.json> --secret <hmac_secret>]
+ *   altcha <challenge.json> [--workers N] [--verify <solution.json> --secret <hmac_secret>]
  *
  * Modes:
- *   Solve:   altcha challenge.json [threads]
+ *   Solve:   altcha challenge.json [--workers N]
  *   Verify:  altcha challenge.json --verify solution.json --secret SECRET [--key-secret KEY_SECRET]
  *   Create:  altcha --create --algorithm PBKDF2/SHA-256 --cost 50000 --secret SECRET
  */
@@ -71,12 +71,12 @@ static bool hasFlag(int argc, char* argv[], std::string_view flag) {
 static void printUsage(const char* prog) {
     std::cerr <<
         "Usage:\n"
-        "  Solve:   " << prog << " <challenge.json> [threads]\n"
+        "  Solve:   " << prog << " <challenge.json> [--workers N]\n"
         "  Verify:  " << prog << " <challenge.json> --verify <solution.json> --secret <hmac_secret> [--key-secret <key_secret>]\n"
         "  Create:  " << prog << " --create [--algorithm ALGO] [--cost N] [--key-length N]\n"
         "                         [--memory-cost N] [--parallelism N] [--expires-in N]\n"
         "                         [--secret HMAC_SECRET] [--key-secret KEY_SECRET]\n"
-        "                         [--counter N] [--threads N]\n"
+        "                         [--counter N] [--workers N]\n"
         "\n"
         "Algorithms: SHA-256, SHA-384, SHA-512, PBKDF2/SHA-256 (default),\n"
         "            PBKDF2/SHA-384, PBKDF2/SHA-512, SCRYPT, ARGON2ID\n";
@@ -151,11 +151,10 @@ int main(int argc, char* argv[]) {
         // ── SOLVE mode ───────────────────────────────────────────────────
         auto challenge = altcha::challengeFromJson(readFile(challengeFile));
 
-        uint32_t threads = 0; // 0 = hardware_concurrency
-        if (argc >= 3) {
-            char* end;
-            long n = std::strtol(argv[2], &end, 10);
-            if (*end == '\0' && n > 0) threads = static_cast<uint32_t>(n);
+        uint32_t threads = 1;
+        if (auto v = getArg(argc, argv, "--workers")) {
+            long n = std::strtol(v->c_str(), nullptr, 10);
+            if (n > 0) threads = static_cast<uint32_t>(n);
         }
 
         altcha::SolveChallengeOptions solveOpts;

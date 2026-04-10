@@ -288,14 +288,14 @@ altcha::ServerSignaturePayload p = altcha::serverSignaturePayloadFromJson(str);
 ### Solve a challenge
 
 ```sh
-altcha <challenge.json> [num_threads]
+altcha <challenge.json> [--workers N]
 ```
 
-`num_threads` defaults to the number of hardware threads. Pass `1` for single-threaded.
+`--workers` defaults to `1`. Set a higher value to use multiple threads.
 
 ```sh
-altcha challenge.json       # auto-detect thread count
-altcha challenge.json 4     # use 4 threads
+altcha challenge.json              # single worker (default)
+altcha challenge.json --workers 4  # use 4 workers
 ```
 
 Output (JSON to stdout):
