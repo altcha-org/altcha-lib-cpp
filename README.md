@@ -191,6 +191,83 @@ if (result.verified) {
 }
 ```
 
+### Server signature verification
+
+When using the [ALTCHA Sentinel](https://altcha.org/docs/v2/sentinel), the payload contains a signed `ServerSignaturePayload`. Use `verifyServerSignature` to validate it on your server.
+
+```cpp
+// Decode the payload from JSON (e.g. sent by the client from the API response)
+altcha::ServerSignaturePayload payload =
+    altcha::serverSignaturePayloadFromJson(jsonString);
+
+altcha::VerifyServerSignatureResult result =
+    altcha::verifyServerSignature(payload, "hmac-secret");
+
+if (result.verified) {
+    // Signature is valid and the solution was accepted
+    auto& vd = result.verificationData;
+    if (vd.score.has_value())
+        std::cout << "spam score: " << *vd.score << "\n";
+} else if (result.expired) {
+    // verificationData.expire is in the past
+} else if (result.invalidSignature) {
+    // HMAC mismatch – wrong secret or tampered payload
+} else if (result.invalidSolution) {
+    // payload.verified == false or verificationData.verified == false
+}
+```
+
+`VerifyServerSignatureResult` extends the basic `VerifyResult` fields with:
+
+| Field | Type | Description |
+|---|---|---|
+| `hasVerificationData` | `bool` | true when `verificationData` was parsed successfully |
+| `verificationData` | `ServerSignatureVerificationData` | parsed fields from the URL-encoded payload |
+
+`ServerSignatureVerificationData` fields:
+
+| Field | Type |
+|---|---|
+| `classification` | `optional<string>` |
+| `email` | `optional<string>` |
+| `expire` | `optional<int64_t>` (unix seconds) |
+| `fields` | `optional<vector<string>>` |
+| `fieldsHash` | `optional<string>` |
+| `id` | `optional<string>` |
+| `ipAddress` | `optional<string>` |
+| `reasons` | `optional<vector<string>>` |
+| `score` | `optional<double>` |
+| `time` | `optional<int64_t>` |
+| `verified` | `optional<bool>` |
+| `extra` | `map<string, string>` (unknown keys) |
+
+### Parsing verification data
+
+Parse a URL-encoded `verificationData` string independently:
+
+```cpp
+altcha::ServerSignatureVerificationData vd =
+    altcha::parseVerificationData("verified=true&expire=1735689600&score=1.5");
+```
+
+### Verifying form field hashes
+
+When the ALTCHA widget is configured to hash form fields, verify the hash server-side:
+
+```cpp
+std::map<std::string, std::string> form = {
+    {"email", "user@example.com"},
+    {"message", "hello"},
+};
+
+bool ok = altcha::verifyFieldsHash(
+    form,
+    *payload.verificationData.fields,   // e.g. {"email", "message"}
+    *payload.verificationData.fieldsHash,
+    "SHA-256"   // default, matches widget configuration
+);
+```
+
 ### JSON helpers
 
 ```cpp
@@ -201,6 +278,9 @@ std::string       str = altcha::challengeToJson(ch, /*pretty=*/false);
 // Solution
 altcha::Solution  sol = altcha::solutionFromJson(str);
 std::string       str = altcha::solutionToJson(sol, /*pretty=*/false);
+
+// Server signature payload
+altcha::ServerSignaturePayload p = altcha::serverSignaturePayloadFromJson(str);
 ```
 
 ## CLI

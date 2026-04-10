@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,6 +89,44 @@ struct VerifyResult {
 };
 
 // ---------------------------------------------------------------------------
+// Server signature data structures
+// ---------------------------------------------------------------------------
+
+struct ServerSignatureVerificationData {
+    std::optional<std::string>              classification;
+    std::optional<std::string>              email;
+    std::optional<int64_t>                  expire;
+    std::optional<std::vector<std::string>> fields;
+    std::optional<std::string>              fieldsHash;
+    std::optional<std::string>              id;
+    std::optional<std::string>              ipAddress;
+    std::optional<std::vector<std::string>> reasons;
+    std::optional<double>                   score;
+    std::optional<int64_t>                  time;
+    std::optional<bool>                     verified;
+    std::map<std::string, std::string>      extra;  // unknown fields
+};
+
+struct ServerSignaturePayload {
+    std::string algorithm;
+    std::string apiKey;
+    std::string id;
+    std::string signature;
+    std::string verificationData;  // URL-encoded query string
+    bool        verified = false;
+};
+
+struct VerifyServerSignatureResult {
+    bool    verified            = false;
+    bool    expired             = false;
+    bool    invalidSignature    = false;
+    bool    invalidSolution     = false;
+    double  time                = 0.0;
+    bool    hasVerificationData = false;
+    ServerSignatureVerificationData verificationData;
+};
+
+// ---------------------------------------------------------------------------
 // Core library API
 // ---------------------------------------------------------------------------
 
@@ -139,13 +178,45 @@ VerifyResult verifySolution(
     const std::string& hmacSignatureSecret,
     const std::string& hmacKeySignatureSecret = "");
 
+/**
+ * Parse a URL-encoded verificationData string into typed fields.
+ * Fields "fields" and "reasons" are split on commas into string vectors.
+ * Boolean, integer, and float values are detected automatically.
+ * Unknown keys are stored in ServerSignatureVerificationData::extra.
+ */
+ServerSignatureVerificationData parseVerificationData(const std::string& data);
+
+/**
+ * Verify that the SHA hash of the named form fields matches fieldsHash.
+ * Each field value is converted to a string (missing fields become "");
+ * values are joined with '\n' before hashing.
+ *
+ * algorithm defaults to "SHA-256"; accepts "SHA-384" or "SHA-512" too.
+ */
+bool verifyFieldsHash(
+    const std::map<std::string, std::string>& formData,
+    const std::vector<std::string>&           fields,
+    const std::string&                        fieldsHash,
+    const std::string&                        algorithm = "SHA-256");
+
+/**
+ * Verify a ServerSignaturePayload returned by the ALTCHA cloud API.
+ *
+ * The hmacSecret must match the one configured on the ALTCHA server side.
+ * Returns VerifyServerSignatureResult::verified == true on success.
+ */
+VerifyServerSignatureResult verifyServerSignature(
+    const ServerSignaturePayload& payload,
+    const std::string&            hmacSecret);
+
 // ---------------------------------------------------------------------------
 // JSON serialisation helpers (uses nlohmann/json internally)
 // ---------------------------------------------------------------------------
 
-Challenge   challengeFromJson(const std::string& json);
-std::string challengeToJson(const Challenge& challenge, bool pretty = false);
-Solution    solutionFromJson(const std::string& json);
-std::string solutionToJson(const Solution& solution, bool pretty = false);
+Challenge               challengeFromJson(const std::string& json);
+std::string             challengeToJson(const Challenge& challenge, bool pretty = false);
+Solution                solutionFromJson(const std::string& json);
+std::string             solutionToJson(const Solution& solution, bool pretty = false);
+ServerSignaturePayload  serverSignaturePayloadFromJson(const std::string& json);
 
 } // namespace altcha

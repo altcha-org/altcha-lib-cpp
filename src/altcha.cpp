@@ -392,6 +392,218 @@ VerifyResult verifySolution(
 }
 
 // ---------------------------------------------------------------------------
+// URL decoding helper (RFC 3986 + application/x-www-form-urlencoded)
+// ---------------------------------------------------------------------------
+
+static int urlNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static std::string urlDecode(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '+') {
+            out += ' ';
+        } else if (s[i] == '%' && i + 2 < s.size()) {
+            int hi = urlNibble(s[i + 1]);
+            int lo = urlNibble(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out += static_cast<char>((hi << 4) | lo);
+                i += 2;
+            } else {
+                out += s[i];
+            }
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+// Split a string by a single-character delimiter
+static std::vector<std::string> splitString(const std::string& s, char delim) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : s) {
+        if (c == delim) {
+            parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    parts.push_back(cur);
+    return parts;
+}
+
+// Trim leading/trailing whitespace
+static std::string trimString(const std::string& s) {
+    size_t start = s.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) return {};
+    size_t end = s.find_last_not_of(" \t\r\n");
+    return s.substr(start, end - start + 1);
+}
+
+// ---------------------------------------------------------------------------
+// parseVerificationData
+// ---------------------------------------------------------------------------
+
+ServerSignatureVerificationData parseVerificationData(const std::string& data) {
+    ServerSignatureVerificationData vd;
+
+    // Fields that should be split into string arrays
+    static const std::vector<std::string> kArrayFields = {"fields", "reasons"};
+
+    auto isArrayField = [&](const std::string& key) {
+        for (const auto& f : kArrayFields)
+            if (f == key) return true;
+        return false;
+    };
+
+    // Parse URL-encoded key=value pairs
+    for (const auto& pair : splitString(data, '&')) {
+        auto eqPos = pair.find('=');
+        if (eqPos == std::string::npos) continue;
+
+        std::string key   = urlDecode(pair.substr(0, eqPos));
+        std::string value = urlDecode(pair.substr(eqPos + 1));
+        value = trimString(value);
+
+        // Detect type
+        bool isBool  = (value == "true" || value == "false");
+        bool isInt   = !value.empty() && std::all_of(value.begin(), value.end(),
+                           [](char c){ return c >= '0' && c <= '9'; });
+        bool isFloat = false;
+        if (!isBool && !isInt && !value.empty()) {
+            auto dot = value.find('.');
+            if (dot != std::string::npos && dot > 0 &&
+                std::all_of(value.begin(), value.end(),
+                    [](char c){ return (c >= '0' && c <= '9') || c == '.'; }) &&
+                value.find('.', dot + 1) == std::string::npos) {
+                isFloat = true;
+            }
+        }
+
+        // Map known fields
+        if (key == "classification") {
+            vd.classification = value;
+        } else if (key == "email") {
+            vd.email = value;
+        } else if (key == "expire") {
+            if (isInt) vd.expire = static_cast<int64_t>(std::stoll(value));
+        } else if (key == "fields") {
+            if (!value.empty())
+                vd.fields = splitString(value, ',');
+            else
+                vd.fields = std::vector<std::string>{};
+        } else if (key == "fieldsHash") {
+            vd.fieldsHash = value;
+        } else if (key == "id") {
+            vd.id = value;
+        } else if (key == "ipAddress") {
+            vd.ipAddress = value;
+        } else if (key == "reasons") {
+            if (!value.empty())
+                vd.reasons = splitString(value, ',');
+            else
+                vd.reasons = std::vector<std::string>{};
+        } else if (key == "score") {
+            if (isFloat)       vd.score = std::stod(value);
+            else if (isInt)    vd.score = static_cast<double>(std::stoll(value));
+        } else if (key == "time") {
+            if (isInt)         vd.time = static_cast<int64_t>(std::stoll(value));
+            else if (isFloat)  vd.time = static_cast<int64_t>(std::stod(value));
+        } else if (key == "verified") {
+            if (isBool) vd.verified = (value == "true");
+        } else {
+            // Unknown field: store as string
+            if (!isArrayField(key)) {
+                vd.extra[key] = value;
+            }
+        }
+    }
+
+    return vd;
+}
+
+// ---------------------------------------------------------------------------
+// verifyFieldsHash
+// ---------------------------------------------------------------------------
+
+bool verifyFieldsHash(
+        const std::map<std::string, std::string>& formData,
+        const std::vector<std::string>&           fields,
+        const std::string&                        fieldsHash,
+        const std::string&                        algorithm) {
+
+    std::string joined;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i > 0) joined += '\n';
+        auto it = formData.find(fields[i]);
+        joined += (it != formData.end()) ? it->second : std::string{};
+    }
+
+    auto digest = helpers::sha(algorithm, joined);
+    return helpers::constantTimeEqual(helpers::bufferToHex(digest), fieldsHash);
+}
+
+// ---------------------------------------------------------------------------
+// verifyServerSignature
+// ---------------------------------------------------------------------------
+
+VerifyServerSignatureResult verifyServerSignature(
+        const ServerSignaturePayload& payload,
+        const std::string&            hmacSecret) {
+
+    VerifyServerSignatureResult result;
+    double startMs = helpers::nowMs();
+
+    // Compute expected signature:
+    //   sig = hex(HMAC_<alg>(key=hmacSecret, data=hash_<alg>(verificationData)))
+    auto hashBytes = helpers::sha(payload.algorithm, payload.verificationData);
+    std::string expectedSig = helpers::hmacHex(payload.algorithm, hmacSecret, hashBytes);
+
+    // Parse the verification data
+    auto vd = parseVerificationData(payload.verificationData);
+    result.hasVerificationData = true;
+    result.verificationData    = vd;
+
+    // Check expiry
+    if (vd.expire.has_value() && *vd.expire < helpers::nowSeconds()) {
+        result.expired = true;
+        result.time    = helpers::nowMs() - startMs;
+        return result;
+    }
+
+    // Verify signature (constant-time)
+    if (!helpers::constantTimeEqual(payload.signature, expectedSig)) {
+        result.invalidSignature = true;
+        result.time = helpers::nowMs() - startMs;
+        return result;
+    }
+    result.invalidSignature = false;
+
+    // Check that the payload itself is marked verified and the parsed data agrees
+    bool payloadVerified = payload.verified &&
+                           vd.verified.has_value() &&
+                           *vd.verified == true;
+    if (!payloadVerified) {
+        result.invalidSolution = true;
+        result.time = helpers::nowMs() - startMs;
+        return result;
+    }
+    result.invalidSolution = false;
+
+    result.verified = true;
+    result.time     = helpers::nowMs() - startMs;
+    return result;
+}
+
+// ---------------------------------------------------------------------------
 // JSON serialisation
 // ---------------------------------------------------------------------------
 
@@ -427,6 +639,18 @@ std::string solutionToJson(const Solution& sol, bool pretty) {
     m["time"]       = sol.time;
     json j(m);
     return pretty ? j.dump(2) : j.dump();
+}
+
+ServerSignaturePayload serverSignaturePayloadFromJson(const std::string& s) {
+    auto j = json::parse(s);
+    ServerSignaturePayload p;
+    p.algorithm        = j.value("algorithm",        std::string{});
+    p.apiKey           = j.value("apiKey",           std::string{});
+    p.id               = j.value("id",               std::string{});
+    p.signature        = j.value("signature",        std::string{});
+    p.verificationData = j.value("verificationData", std::string{});
+    p.verified         = j.value("verified",         false);
+    return p;
 }
 
 } // namespace altcha

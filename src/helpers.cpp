@@ -1,5 +1,6 @@
 #include "helpers.hpp"
 
+#include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
@@ -122,6 +123,51 @@ double nowMs() {
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch())
         .count()) / 1000.0;
+}
+
+// ---------------------------------------------------------------------------
+// SHA hash
+// ---------------------------------------------------------------------------
+
+static const EVP_MD* evpMdForName(const std::string& algorithm) {
+    if (algorithm == "SHA-256") return EVP_sha256();
+    if (algorithm == "SHA-384") return EVP_sha384();
+    if (algorithm == "SHA-512") return EVP_sha512();
+    throw std::invalid_argument("Unsupported hash algorithm: " + algorithm);
+}
+
+std::vector<uint8_t> sha(const std::string& algorithm, const std::string& data) {
+    const EVP_MD* md = evpMdForName(algorithm);
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int  len = 0;
+
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    if (!ctx) throw std::runtime_error("EVP_MD_CTX_new failed");
+    EVP_DigestInit_ex(ctx, md, nullptr);
+    EVP_DigestUpdate(ctx, data.data(), data.size());
+    EVP_DigestFinal_ex(ctx, digest, &len);
+    EVP_MD_CTX_free(ctx);
+
+    return {digest, digest + len};
+}
+
+// ---------------------------------------------------------------------------
+// HMAC over raw bytes
+// ---------------------------------------------------------------------------
+
+std::string hmacHex(const std::string& algorithm,
+                    const std::string& key,
+                    const std::vector<uint8_t>& data) {
+    const EVP_MD*  md = evpMdForName(algorithm);
+    unsigned char  digest[EVP_MAX_MD_SIZE];
+    unsigned int   len = EVP_MAX_MD_SIZE;
+
+    HMAC(md,
+         key.data(),  static_cast<int>(key.size()),
+         data.data(), data.size(),
+         digest, &len);
+
+    return bufferToHex({digest, digest + len});
 }
 
 } // namespace altcha::helpers

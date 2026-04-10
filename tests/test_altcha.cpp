@@ -235,6 +235,173 @@ static void testKeySignatureFastPath() {
 }
 
 // ---------------------------------------------------------------------------
+// Helper: build a minimal ServerSignaturePayload signed with hmacSecret
+// The verificationData is a URL-encoded string; we sign it the same way
+// verifyServerSignature expects:
+//   sig = hex(HMAC_SHA256(key, SHA256(verificationData)))
+// ---------------------------------------------------------------------------
+
+#include <openssl/hmac.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
+#include <iomanip>
+#include <sstream>
+
+static std::string hexBuf(const unsigned char* buf, unsigned int len) {
+    std::ostringstream oss;
+    for (unsigned int i = 0; i < len; ++i)
+        oss << std::hex << std::setw(2) << std::setfill('0') << (int)buf[i];
+    return oss.str();
+}
+
+static std::string makeServerSig(const std::string& hmacSecret,
+                                 const std::string& verificationData) {
+    // step 1: SHA-256(verificationData)
+    unsigned char hash[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>(verificationData.data()),
+           verificationData.size(), hash);
+    // step 2: HMAC-SHA256(hmacSecret, hash_bytes)
+    unsigned char sig[SHA256_DIGEST_LENGTH];
+    unsigned int  sigLen = SHA256_DIGEST_LENGTH;
+    HMAC(EVP_sha256(),
+         hmacSecret.data(), static_cast<int>(hmacSecret.size()),
+         hash, SHA256_DIGEST_LENGTH,
+         sig, &sigLen);
+    return hexBuf(sig, sigLen);
+}
+
+static void testParseVerificationData() {
+    TEST("parseVerificationData")
+
+    std::string data = "verified=true&expire=9999999999&score=1.5"
+                       "&fields=email%2Cname&reasons=ok&classification=GOOD"
+                       "&email=test%40example.com&id=abc123&extra=hello";
+
+    auto vd = altcha::parseVerificationData(data);
+
+    ASSERT(vd.verified.has_value() && *vd.verified == true);
+    ASSERT(vd.expire.has_value()   && *vd.expire == 9999999999LL);
+    ASSERT(vd.score.has_value()    && *vd.score  == 1.5);
+    ASSERT(vd.classification.has_value() && *vd.classification == "GOOD");
+    ASSERT(vd.email.has_value()    && *vd.email == "test@example.com");
+    ASSERT(vd.id.has_value()       && *vd.id    == "abc123");
+    ASSERT(vd.fields.has_value()   && vd.fields->size() == 2);
+    ASSERT(vd.fields.has_value()   && (*vd.fields)[0] == "email");
+    ASSERT(vd.fields.has_value()   && (*vd.fields)[1] == "name");
+    ASSERT(vd.reasons.has_value()  && vd.reasons->size() == 1);
+    ASSERT(vd.reasons.has_value()  && (*vd.reasons)[0] == "ok");
+    ASSERT(vd.extra.count("extra") && vd.extra.at("extra") == "hello");
+
+    END_TEST
+}
+
+static void testVerifyFieldsHash() {
+    TEST("verifyFieldsHash")
+
+    // Build expected hash manually: SHA-256("alice\nhello world")
+    std::string input = "alice\nhello world";
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>(input.data()),
+           input.size(), digest);
+    std::string expectedHex = hexBuf(digest, SHA256_DIGEST_LENGTH);
+
+    std::map<std::string, std::string> form;
+    form["name"]    = "alice";
+    form["message"] = "hello world";
+
+    ASSERT(altcha::verifyFieldsHash(form, {"name", "message"}, expectedHex));
+    ASSERT(!altcha::verifyFieldsHash(form, {"name", "message"}, "badhash"));
+
+    // Missing field treated as empty string
+    std::string input2 = "alice\n";
+    SHA256(reinterpret_cast<const unsigned char*>(input2.data()),
+           input2.size(), digest);
+    std::string expectedHex2 = hexBuf(digest, SHA256_DIGEST_LENGTH);
+    ASSERT(altcha::verifyFieldsHash(form, {"name", "missing"}, expectedHex2));
+
+    END_TEST
+}
+
+static void testVerifyServerSignature() {
+    TEST("verifyServerSignature – valid payload")
+
+    const std::string secret = "my-hmac-secret";
+    const std::string vdata  = "verified=true&expire=9999999999&score=2";
+
+    altcha::ServerSignaturePayload payload;
+    payload.algorithm        = "SHA-256";
+    payload.verificationData = vdata;
+    payload.verified         = true;
+    payload.signature        = makeServerSig(secret, vdata);
+
+    auto res = altcha::verifyServerSignature(payload, secret);
+    ASSERT(res.verified);
+    ASSERT(!res.expired);
+    ASSERT(!res.invalidSignature);
+    ASSERT(!res.invalidSolution);
+    ASSERT(res.hasVerificationData);
+    ASSERT(res.verificationData.verified.has_value() && *res.verificationData.verified);
+
+    END_TEST
+}
+
+static void testVerifyServerSignatureBadSig() {
+    TEST("verifyServerSignature – wrong secret rejected")
+
+    const std::string secret  = "correct-secret";
+    const std::string vdata   = "verified=true&expire=9999999999";
+
+    altcha::ServerSignaturePayload payload;
+    payload.algorithm        = "SHA-256";
+    payload.verificationData = vdata;
+    payload.verified         = true;
+    payload.signature        = makeServerSig("wrong-secret", vdata);
+
+    auto res = altcha::verifyServerSignature(payload, secret);
+    ASSERT(!res.verified);
+    ASSERT(res.invalidSignature);
+
+    END_TEST
+}
+
+static void testVerifyServerSignatureExpired() {
+    TEST("verifyServerSignature – expired payload rejected")
+
+    const std::string secret = "my-hmac-secret";
+    const std::string vdata  = "verified=true&expire=1"; // far in the past
+
+    altcha::ServerSignaturePayload payload;
+    payload.algorithm        = "SHA-256";
+    payload.verificationData = vdata;
+    payload.verified         = true;
+    payload.signature        = makeServerSig(secret, vdata);
+
+    auto res = altcha::verifyServerSignature(payload, secret);
+    ASSERT(!res.verified);
+    ASSERT(res.expired);
+
+    END_TEST
+}
+
+static void testVerifyServerSignatureJsonRoundtrip() {
+    TEST("serverSignaturePayloadFromJson round-trip")
+
+    const std::string json =
+        R"({"algorithm":"SHA-256","apiKey":"key1","id":"id1",)"
+        R"("signature":"abc","verificationData":"verified=true","verified":true})";
+
+    auto payload = altcha::serverSignaturePayloadFromJson(json);
+    ASSERT(payload.algorithm        == "SHA-256");
+    ASSERT(payload.apiKey           == "key1");
+    ASSERT(payload.id               == "id1");
+    ASSERT(payload.signature        == "abc");
+    ASSERT(payload.verificationData == "verified=true");
+    ASSERT(payload.verified         == true);
+
+    END_TEST
+}
+
+// ---------------------------------------------------------------------------
 
 int main() {
     std::cout << "=== altcha-lib-cpp tests ===\n\n";
@@ -247,6 +414,12 @@ int main() {
     testTamperedSignatureDetected();
     testJsonRoundtrip();
     testKeySignatureFastPath();
+    testParseVerificationData();
+    testVerifyFieldsHash();
+    testVerifyServerSignature();
+    testVerifyServerSignatureBadSig();
+    testVerifyServerSignatureExpired();
+    testVerifyServerSignatureJsonRoundtrip();
 
     std::cout << "\n=== Results: " << passCount << " passed, " << failCount << " failed ===\n";
     return failCount > 0 ? 1 : 0;
