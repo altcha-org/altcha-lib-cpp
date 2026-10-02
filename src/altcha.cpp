@@ -8,6 +8,7 @@
 
 #include <openssl/crypto.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <optional>
@@ -42,17 +43,23 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
         // Forced key prefix (e.g. for testing)
         p.keyPrefix = opts.keyPrefix;
     } else if (opts.counter.has_value()) {
-        // Deterministic mode: solve once to derive the keyPrefix
+        // Deterministic mode: derive the key at the given counter and publish
+        // only its first keyPrefixLength bytes. Publishing the whole key
+        // would let a client submit keyPrefix as derivedKey without any work.
         auto salt     = helpers::hexToBuffer(p.salt);
         auto nonce    = helpers::hexToBuffer(p.nonce);
         auto password = algorithms::makePassword(nonce, opts.counter.value());
         auto key      = algorithms::deriveKey(p, salt, password);
-        p.keyPrefix   = helpers::bufferToHex(key);
 
         if (!opts.hmacKeySignatureSecret.empty()) {
+            // Sign the full derived key, not the published prefix
             p.keySignature = helpers::hmacSHA256(
-                opts.hmacKeySignatureSecret, p.keyPrefix);
+                opts.hmacKeySignatureSecret, helpers::bufferToHex(key));
         }
+
+        key.resize(std::min<size_t>(
+            opts.keyPrefixLength.value_or(p.keyLength / 2), key.size()));
+        p.keyPrefix = helpers::bufferToHex(key);
     } else {
         // Default: empty prefix → every solution matches immediately
         // (useful only for tests; real usage should set a non-trivial prefix)

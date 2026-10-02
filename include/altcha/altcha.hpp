@@ -52,6 +52,10 @@ struct CreateChallengeOptions {
     // Optional: create a deterministic challenge pre-solved at this counter
     std::optional<uint64_t> counter;
 
+    // Deterministic mode only: number of derived-key bytes published as
+    // keyPrefix (default keyLength / 2, clamped to the derived key length)
+    std::optional<uint32_t> keyPrefixLength;
+
     // HMAC secret for signing the challenge (required for verifySolution)
     std::string hmacSignatureSecret;
 

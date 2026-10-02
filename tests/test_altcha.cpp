@@ -102,10 +102,10 @@ static void testDeterministicChallenge() {
 
     auto ch = createChallenge(opts);
 
-    // The key prefix is the full derived key for counter 42
-    ASSERT(!ch.parameters.keyPrefix.empty());
+    // The key prefix is the first keyLength/2 bytes of the derived key
+    ASSERT(ch.parameters.keyPrefix.size() == 32);
 
-    // Solving should find counter == 42 immediately (prefix is the full key)
+    // Solving should find counter == 42
     SolveChallengeOptions solveOpts;
     auto sol = solveChallenge(ch, solveOpts);
     ASSERT(sol.has_value());
@@ -230,6 +230,55 @@ static void testKeySignatureFastPath() {
 
     auto res = verifySolution(ch, *sol, "sig-secret", "key-secret");
     ASSERT(res.verified);
+
+    END_TEST
+}
+
+static void testDeterministicPrefixNotForgeable() {
+    TEST("Deterministic challenge: keyPrefix is not a valid derivedKey")
+
+    CreateChallengeOptions opts;
+    opts.algorithm  = "SHA-256";
+    opts.cost       = 10;
+    opts.counter    = 42;
+    opts.hmacSignatureSecret    = "sig-secret";
+    opts.hmacKeySignatureSecret = "key-secret";
+
+    auto ch = createChallenge(opts);
+
+    // Zero-work forgery: submit the published prefix as the derived key
+    Solution forged;
+    forged.counter    = 0;
+    forged.derivedKey = ch.parameters.keyPrefix;
+
+    auto fast = verifySolution(ch, forged, "sig-secret", "key-secret");
+    ASSERT(!fast.verified);
+    ASSERT(fast.invalidSolution);
+
+    auto slow = verifySolution(ch, forged, "sig-secret");
+    ASSERT(!slow.verified);
+    ASSERT(slow.invalidSolution);
+
+    END_TEST
+}
+
+static void testKeyPrefixLength() {
+    TEST("keyPrefixLength controls published prefix size")
+
+    CreateChallengeOptions opts;
+    opts.algorithm       = "SHA-256";
+    opts.cost            = 10;
+    opts.counter         = 3;
+    opts.keyPrefixLength = 2;
+    opts.hmacSignatureSecret = "secret";
+
+    auto ch = createChallenge(opts);
+    ASSERT(ch.parameters.keyPrefix.size() == 4);
+
+    auto sol = solveChallenge(ch);
+    ASSERT(sol.has_value());
+    ASSERT(sol->derivedKey.compare(0, 4, ch.parameters.keyPrefix) == 0);
+    ASSERT(verifySolution(ch, *sol, "secret").verified);
 
     END_TEST
 }
@@ -414,6 +463,8 @@ int main() {
     testTamperedSignatureDetected();
     testJsonRoundtrip();
     testKeySignatureFastPath();
+    testDeterministicPrefixNotForgeable();
+    testKeyPrefixLength();
     testParseVerificationData();
     testVerifyFieldsHash();
     testVerifyServerSignature();
