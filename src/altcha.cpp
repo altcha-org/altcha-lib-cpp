@@ -178,7 +178,7 @@ static std::optional<Solution> solveWorker(
         // Update only the 4 counter bytes – no allocation
         algorithms::updatePasswordCounter(passwordBuf.data(), nonceSize, ctr);
 
-        algorithms::deriveKeyInPlace(
+        const size_t n = algorithms::deriveKeyInPlace(
             algType, md, ctx,
             salt.data(), salt.size(),
             passwordBuf.data(), pwSize,
@@ -186,8 +186,9 @@ static std::optional<Solution> solveWorker(
             keyBuf.data(), keyLen,
             scratchPtr, scratch.size());
 
-        if (prefix.matches(keyBuf.data(), keyLen)) {
+        if (prefix.matches(keyBuf.data(), n)) {
             double elapsedMs = helpers::nowMs() - startMs;
+            keyBuf.resize(n);
             result = Solution{ctr, helpers::bufferToHex(keyBuf), elapsedMs};
             break;
         }

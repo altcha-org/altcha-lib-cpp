@@ -53,7 +53,7 @@ const EVP_MD* evpMdForAlg(AlgType type) {
 // In-place KDF hot path
 // ---------------------------------------------------------------------------
 
-void deriveKeyInPlace(
+size_t deriveKeyInPlace(
         AlgType         algType,
         const EVP_MD*   md,
         EVP_MD_CTX*     ctx,
@@ -79,22 +79,28 @@ void deriveKeyInPlace(
         // password part must be refreshed each call since counter changes)
         std::memcpy(scratchBuf + saltLen, password, passwordLen);
 
-        unsigned int hashLen = static_cast<unsigned int>(EVP_MD_size(md));
+        // Chain full digests in a stack buffer; outBuf may be shorter than
+        // the digest. Like altcha-lib (JS), the result is the final digest
+        // truncated to outLen, never padded past the digest size.
+        uint8_t digest[EVP_MAX_MD_SIZE];
+        unsigned int hashLen = 0;
         uint32_t iters = cost > 0 ? cost : 1;
 
         // Round 0: hash(salt || password)
         EVP_DigestInit_ex(ctx, md, nullptr);
         EVP_DigestUpdate(ctx, scratchBuf, saltLen + passwordLen);
-        EVP_DigestFinal_ex(ctx, outBuf, &hashLen);
+        EVP_DigestFinal_ex(ctx, digest, &hashLen);
 
         // Rounds 1..cost-1: hash(prev)
         for (uint32_t i = 1; i < iters; ++i) {
             EVP_DigestInit_ex(ctx, md, nullptr);
-            EVP_DigestUpdate(ctx, outBuf, hashLen);
-            EVP_DigestFinal_ex(ctx, outBuf, &hashLen);
+            EVP_DigestUpdate(ctx, digest, hashLen);
+            EVP_DigestFinal_ex(ctx, digest, &hashLen);
         }
-        // outBuf already contains the result; resize handled by caller knowing outLen
-        break;
+
+        const size_t n = std::min<size_t>(outLen, hashLen);
+        std::memcpy(outBuf, digest, n);
+        return n;
     }
 
     // ── PBKDF2 ───────────────────────────────────────────────────────────
@@ -148,6 +154,7 @@ void deriveKeyInPlace(
     default:
         throw std::invalid_argument("deriveKeyInPlace: unknown algorithm type");
     }
+    return outLen;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,8 +199,9 @@ std::vector<uint8_t> deriveKey(
         if (!ctx) throw std::runtime_error("EVP_MD_CTX_new failed");
     }
 
+    size_t n = 0;
     try {
-        deriveKeyInPlace(
+        n = deriveKeyInPlace(
             algType, md, ctx,
             salt.data(), salt.size(),
             password.data(), password.size(),
@@ -206,6 +214,7 @@ std::vector<uint8_t> deriveKey(
     }
 
     if (ctx) EVP_MD_CTX_free(ctx);
+    out.resize(n);
     return out;
 }
 

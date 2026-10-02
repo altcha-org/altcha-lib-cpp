@@ -334,6 +334,43 @@ static void testKeySignatureMalformedDerivedKey() {
     END_TEST
 }
 
+// SHA-256 challenges issued and solved by altcha-lib (JS) v2 (cost 10,
+// keyPrefix "00", hmacSignatureSecret "sig-secret"). JS truncates the final
+// digest to keyLength and never pads past the digest size.
+struct ShaFixture { const char* challenge; uint64_t counter; const char* derivedKey; };
+static const ShaFixture kJsShaFixtures[] = {
+    // keyLength 16 < digest size: derivedKey is the first 16 digest bytes
+    {R"({"parameters":{"algorithm":"SHA-256","cost":10,"keyLength":16,"keyPrefix":"00",)"
+     R"("nonce":"c774801f8b77dcd6b4ac5af3ddef4bf7","salt":"ec872e86862dfbfba12711690a373e1d"},)"
+     R"("signature":"bcad8c3ea1183d39b499149640de11d9f8af6adb2002320d824562806247bbc0"})",
+     555, "0024229df5acd9a8f2cd4dfe0b074369"},
+    // keyLength 64 > digest size: derivedKey is the 32-byte digest, unpadded
+    {R"({"parameters":{"algorithm":"SHA-256","cost":10,"keyLength":64,"keyPrefix":"00",)"
+     R"("nonce":"ac5fa4c58c5be6dd7fbbcdb01faf140f","salt":"b377aecf2fde853036e46a3a68cfb71a"},)"
+     R"("signature":"ba767dc7a99e79fadb5a30a5a491629eb92b89b71a9e3db76514942af9ef83de"})",
+     791, "0095329f2cd9eb0d8dce7c2a2f91a626275529c3bcbe56e0a6dafe8c83abf941"},
+};
+
+static void testShaKeyLengthMatchesJs() {
+    TEST("SHA derivation: keyLength below/above digest size matches JS")
+
+    for (const auto& f : kJsShaFixtures) {
+        auto ch = challengeFromJson(f.challenge);
+
+        auto sol = solveChallenge(ch);
+        ASSERT(sol.has_value());
+        ASSERT(sol->counter == f.counter);
+        ASSERT(sol->derivedKey == f.derivedKey);
+
+        Solution jsSol;
+        jsSol.counter    = f.counter;
+        jsSol.derivedKey = f.derivedKey;
+        ASSERT(verifySolution(ch, jsSol, "sig-secret").verified);
+    }
+
+    END_TEST
+}
+
 // ---------------------------------------------------------------------------
 // Helper: build a minimal ServerSignaturePayload signed with hmacSecret
 // The verificationData is a URL-encoded string; we sign it the same way
@@ -518,6 +555,7 @@ int main() {
     testKeyPrefixLength();
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();
+    testShaKeyLengthMatchesJs();
     testParseVerificationData();
     testVerifyFieldsHash();
     testVerifyServerSignature();

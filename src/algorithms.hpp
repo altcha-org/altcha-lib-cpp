@@ -37,9 +37,12 @@ const EVP_MD* evpMdForAlg(AlgType type);
 //   SHA only:
 //   scratchBuf   : pre-allocated buffer of (saltLen + passwordLen) bytes,
 //                  used to hold salt||password for the first round
+//
+//   Returns the derived key length written to outBuf: outLen, except for
+//   SHA where it is min(outLen, digest size) (no zero padding).
 // ---------------------------------------------------------------------------
 
-void deriveKeyInPlace(
+size_t deriveKeyInPlace(
     AlgType             algType,
     const EVP_MD*       md,          // non-null for SHA/PBKDF2
     EVP_MD_CTX*         ctx,         // pre-allocated, reused across iterations
