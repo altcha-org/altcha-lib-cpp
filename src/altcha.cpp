@@ -34,6 +34,12 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     if (opts.memoryCost  > 0) p.memoryCost  = opts.memoryCost;
     if (opts.parallelism > 0) p.parallelism = opts.parallelism;
     if (opts.expiresAt   > 0) p.expiresAt   = static_cast<double>(opts.expiresAt);
+    if (opts.data) {
+        auto data = json::parse(*opts.data);
+        if (!data.is_object())
+            throw std::invalid_argument("createChallenge: data must be a JSON object");
+        p.data = data.dump();
+    }
 
     // Generate random 16-byte nonce and salt
     p.nonce = helpers::bufferToHex(helpers::randomBytes(16));
@@ -48,13 +54,13 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
         // would let a client submit keyPrefix as derivedKey without any work.
         auto salt     = helpers::hexToBuffer(p.salt);
         auto nonce    = helpers::hexToBuffer(p.nonce);
-        auto password = algorithms::makePassword(nonce, opts.counter.value());
+        auto password = algorithms::makePassword(nonce, opts.counter.value(), opts.counterMode);
         auto key      = algorithms::deriveKey(p, salt, password);
 
         if (!opts.hmacKeySignatureSecret.empty()) {
             // Sign the full raw derived key, not the published prefix
             p.keySignature = helpers::hmacHex(
-                "SHA-256", opts.hmacKeySignatureSecret, key);
+                opts.hmacAlgorithm, opts.hmacKeySignatureSecret, key);
         }
 
         key.resize(std::min<size_t>(
@@ -68,7 +74,8 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
 
     // Sign the challenge parameters
     if (!opts.hmacSignatureSecret.empty()) {
-        ch.signature = helpers::hmacSHA256(
+        ch.signature = helpers::hmacHex(
+            opts.hmacAlgorithm,
             opts.hmacSignatureSecret,
             json_utils::canonicalJson(p));
     }
@@ -130,17 +137,18 @@ static std::optional<Solution> solveWorker(
         uint64_t                     counterStart,
         uint32_t                     counterStep,
         uint32_t                     timeoutMs,
+        CounterMode                  counterMode,
         const volatile bool*         abort,
         const std::atomic<bool>*     externalStop) {
 
     double startMs = helpers::nowMs();
 
     const size_t nonceSize  = nonce.size();
-    const size_t pwSize     = nonceSize + 4;
+    const size_t pwCapacity = nonceSize + algorithms::kMaxCounterBytes;
     const uint32_t keyLen   = params.keyLength > 0 ? params.keyLength : 32;
 
-    // Pre-allocate password buffer: [nonce | counter(4)]
-    std::vector<uint8_t> passwordBuf(pwSize);
+    // Pre-allocate password buffer: [nonce | counter (4 bytes or digits)]
+    std::vector<uint8_t> passwordBuf(pwCapacity);
     std::memcpy(passwordBuf.data(), nonce.data(), nonceSize);
 
     // Pre-allocate derived key output
@@ -152,7 +160,7 @@ static std::optional<Solution> solveWorker(
     if (algType == algorithms::AlgType::SHA256 ||
         algType == algorithms::AlgType::SHA384 ||
         algType == algorithms::AlgType::SHA512) {
-        scratch.resize(salt.size() + pwSize);
+        scratch.resize(salt.size() + pwCapacity);
         std::memcpy(scratch.data(), salt.data(), salt.size());
         scratchPtr = scratch.data();
     }
@@ -175,13 +183,14 @@ static std::optional<Solution> solveWorker(
             if ((helpers::nowMs() - startMs) >= timeoutMs) break;
         }
 
-        // Update only the 4 counter bytes – no allocation
-        algorithms::updatePasswordCounter(passwordBuf.data(), nonceSize, ctr);
+        // Update only the counter bytes – no allocation
+        const size_t pwLen = algorithms::writePasswordCounter(
+            passwordBuf.data(), nonceSize, ctr, counterMode);
 
         const size_t n = algorithms::deriveKeyInPlace(
             algType, md, ctx,
             salt.data(), salt.size(),
-            passwordBuf.data(), pwSize,
+            passwordBuf.data(), pwLen,
             params.cost, params.memoryCost.value_or(0), params.parallelism.value_or(0),
             keyBuf.data(), keyLen,
             scratchPtr, scratch.size());
@@ -256,6 +265,7 @@ std::optional<Solution> solveChallenge(
                        opts.counterStart,
                        opts.counterStep > 0 ? opts.counterStep : 1,
                        opts.timeout,
+                       opts.counterMode,
                        abort, nullptr);
 }
 
@@ -303,6 +313,7 @@ std::optional<Solution> solveChallengeWorkers(
                                      start,
                                      numThreads,
                                      opts.timeout,
+                                     opts.counterMode,
                                      abort, &stopFlag);
             if (results[i].has_value())
                 stopFlag.store(true, std::memory_order_relaxed);
@@ -327,10 +338,11 @@ std::optional<Solution> solveChallengeWorkers(
 // ---------------------------------------------------------------------------
 
 VerifyResult verifySolution(
-        const Challenge&   challenge,
-        const Solution&    solution,
-        const std::string& hmacSignatureSecret,
-        const std::string& hmacKeySignatureSecret) {
+        const Challenge&             challenge,
+        const Solution&              solution,
+        const std::string&           hmacSignatureSecret,
+        const std::string&           hmacKeySignatureSecret,
+        const VerifySolutionOptions& opts) {
 
     VerifyResult result;
     double startMs = helpers::nowMs();
@@ -351,8 +363,8 @@ VerifyResult verifySolution(
         return result;
     }
 
-    std::string expectedSig = helpers::hmacSHA256(
-        hmacSignatureSecret, json_utils::canonicalJson(p));
+    std::string expectedSig = helpers::hmacHex(
+        opts.hmacAlgorithm, hmacSignatureSecret, json_utils::canonicalJson(p));
 
     if (!helpers::constantTimeEqual(challenge.signature, expectedSig)) {
         result.invalidSignature = true;
@@ -375,7 +387,7 @@ VerifyResult verifySolution(
             return result;
         }
         std::string expectedKeySig = helpers::hmacHex(
-            "SHA-256", hmacKeySignatureSecret, derivedKey);
+            opts.hmacAlgorithm, hmacKeySignatureSecret, derivedKey);
         if (!helpers::constantTimeEqual(p.keySignature, expectedKeySig)) {
             result.invalidSolution = true;
             result.time = helpers::nowMs() - startMs;
@@ -385,7 +397,7 @@ VerifyResult verifySolution(
         // Slow path: re-derive and compare
         auto salt     = helpers::hexToBuffer(p.salt);
         auto nonce    = helpers::hexToBuffer(p.nonce);
-        auto password = algorithms::makePassword(nonce, solution.counter);
+        auto password = algorithms::makePassword(nonce, solution.counter, opts.counterMode);
         auto key      = algorithms::deriveKey(p, salt, password);
         auto hexKey   = helpers::bufferToHex(key);
 

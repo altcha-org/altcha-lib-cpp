@@ -2,11 +2,12 @@
  * altcha CLI
  *
  * Usage:
- *   altcha <challenge.json> [--workers N] [--verify <solution.json> --secret <hmac_secret>]
+ *   altcha <challenge.json> [--workers N] [--counter-mode M] [--verify <solution.json> --secret <hmac_secret>]
  *
  * Modes:
- *   Solve:   altcha challenge.json [--workers N]
+ *   Solve:   altcha challenge.json [--workers N] [--counter-mode uint32|string]
  *   Verify:  altcha challenge.json --verify solution.json --secret SECRET [--key-secret KEY_SECRET]
+ *            [--hmac-algorithm ALGO] [--counter-mode uint32|string]
  *   Create:  altcha --create --algorithm PBKDF2/SHA-256 --cost 50000 --secret SECRET
  */
 
@@ -64,6 +65,12 @@ static bool hasFlag(int argc, char* argv[], std::string_view flag) {
     return false;
 }
 
+static altcha::CounterMode parseCounterMode(const std::string& s) {
+    if (s == "uint32") return altcha::CounterMode::Uint32;
+    if (s == "string") return altcha::CounterMode::String;
+    throw std::invalid_argument("--counter-mode must be 'uint32' or 'string'");
+}
+
 // ---------------------------------------------------------------------------
 // Usage
 // ---------------------------------------------------------------------------
@@ -71,15 +78,19 @@ static bool hasFlag(int argc, char* argv[], std::string_view flag) {
 static void printUsage(const char* prog) {
     std::cerr <<
         "Usage:\n"
-        "  Solve:   " << prog << " <challenge.json> [--workers N]\n"
+        "  Solve:   " << prog << " <challenge.json> [--workers N] [--counter-mode M]\n"
         "  Verify:  " << prog << " <challenge.json> --verify <solution.json> --secret <hmac_secret> [--key-secret <key_secret>]\n"
+        "                         [--hmac-algorithm H] [--counter-mode M]\n"
         "  Create:  " << prog << " --create [--algorithm ALGO] [--cost N] [--key-length N]\n"
         "                         [--memory-cost N] [--parallelism N] [--expires-in N]\n"
         "                         [--secret HMAC_SECRET] [--key-secret KEY_SECRET]\n"
-        "                         [--counter N] [--workers N]\n"
+        "                         [--hmac-algorithm H] [--counter N] [--counter-mode M]\n"
+        "                         [--key-prefix-length N] [--data JSON_OBJECT] [--workers N]\n"
         "\n"
         "Algorithms: SHA-256, SHA-384, SHA-512, PBKDF2/SHA-256 (default),\n"
-        "            PBKDF2/SHA-384, PBKDF2/SHA-512, SCRYPT, ARGON2ID\n";
+        "            PBKDF2/SHA-384, PBKDF2/SHA-512, SCRYPT, ARGON2ID\n"
+        "HMAC (H):   SHA-256 (default), SHA-384, SHA-512\n"
+        "Counter (M): uint32 (default), string\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -105,6 +116,10 @@ int main(int argc, char* argv[]) {
             if (auto v = getArg(argc, argv, "--secret"))      opts.hmacSignatureSecret    = *v;
             if (auto v = getArg(argc, argv, "--key-secret"))  opts.hmacKeySignatureSecret = *v;
             if (auto v = getArg(argc, argv, "--counter"))     opts.counter    = std::stoull(*v);
+            if (auto v = getArg(argc, argv, "--counter-mode"))      opts.counterMode     = parseCounterMode(*v);
+            if (auto v = getArg(argc, argv, "--key-prefix-length")) opts.keyPrefixLength = static_cast<uint32_t>(std::stoul(*v));
+            if (auto v = getArg(argc, argv, "--hmac-algorithm"))    opts.hmacAlgorithm   = *v;
+            if (auto v = getArg(argc, argv, "--data"))              opts.data            = *v;
 
             if (auto v = getArg(argc, argv, "--expires-in")) {
                 opts.expiresAt = currentUnixSeconds() + static_cast<int64_t>(std::stoul(*v));
@@ -133,9 +148,13 @@ int main(int argc, char* argv[]) {
             std::string keySecret;
             if (auto v = getArg(argc, argv, "--key-secret")) keySecret = *v;
 
+            altcha::VerifySolutionOptions verifyOpts;
+            if (auto v = getArg(argc, argv, "--hmac-algorithm")) verifyOpts.hmacAlgorithm = *v;
+            if (auto v = getArg(argc, argv, "--counter-mode"))   verifyOpts.counterMode   = parseCounterMode(*v);
+
             auto challenge = altcha::challengeFromJson(readFile(challengeFile));
             auto solution  = altcha::solutionFromJson(readFile(*solFile));
-            auto result    = altcha::verifySolution(challenge, solution, *secret, keySecret);
+            auto result    = altcha::verifySolution(challenge, solution, *secret, keySecret, verifyOpts);
 
             std::cout << "{\n"
                       << "  \"verified\": "         << (result.verified         ? "true" : "false") << ",\n"
@@ -158,6 +177,7 @@ int main(int argc, char* argv[]) {
         }
 
         altcha::SolveChallengeOptions solveOpts;
+        if (auto v = getArg(argc, argv, "--counter-mode")) solveOpts.counterMode = parseCounterMode(*v);
 
         std::optional<altcha::Solution> solution;
 

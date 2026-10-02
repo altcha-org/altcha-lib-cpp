@@ -79,23 +79,6 @@ bool constantTimeEqual(const std::string& a, const std::string& b) {
 }
 
 // ---------------------------------------------------------------------------
-// HMAC-SHA256
-// ---------------------------------------------------------------------------
-
-std::string hmacSHA256(const std::string& key, const std::string& data) {
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    unsigned int  len = SHA256_DIGEST_LENGTH;
-
-    HMAC(EVP_sha256(),
-         key.data(),  static_cast<int>(key.size()),
-         reinterpret_cast<const unsigned char*>(data.data()),
-         static_cast<int>(data.size()),
-         digest, &len);
-
-    return bufferToHex({digest, digest + len});
-}
-
-// ---------------------------------------------------------------------------
 // Random bytes
 // ---------------------------------------------------------------------------
 
@@ -152,22 +135,35 @@ std::vector<uint8_t> sha(const std::string& algorithm, const std::string& data) 
 }
 
 // ---------------------------------------------------------------------------
-// HMAC over raw bytes
+// HMAC
 // ---------------------------------------------------------------------------
+
+static std::string hmacHexImpl(const std::string& algorithm,
+                               const std::string& key,
+                               const unsigned char* data, size_t len) {
+    const EVP_MD*  md = evpMdForName(algorithm);
+    unsigned char  digest[EVP_MAX_MD_SIZE];
+    unsigned int   digestLen = EVP_MAX_MD_SIZE;
+
+    HMAC(md,
+         key.data(), static_cast<int>(key.size()),
+         data, len,
+         digest, &digestLen);
+
+    return bufferToHex({digest, digest + digestLen});
+}
 
 std::string hmacHex(const std::string& algorithm,
                     const std::string& key,
                     const std::vector<uint8_t>& data) {
-    const EVP_MD*  md = evpMdForName(algorithm);
-    unsigned char  digest[EVP_MAX_MD_SIZE];
-    unsigned int   len = EVP_MAX_MD_SIZE;
+    return hmacHexImpl(algorithm, key, data.data(), data.size());
+}
 
-    HMAC(md,
-         key.data(),  static_cast<int>(key.size()),
-         data.data(), data.size(),
-         digest, &len);
-
-    return bufferToHex({digest, digest + len});
+std::string hmacHex(const std::string& algorithm,
+                    const std::string& key,
+                    const std::string& data) {
+    return hmacHexImpl(algorithm, key,
+                       reinterpret_cast<const unsigned char*>(data.data()), data.size());
 }
 
 } // namespace altcha::helpers

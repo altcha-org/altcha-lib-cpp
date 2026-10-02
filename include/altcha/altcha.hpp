@@ -48,6 +48,14 @@ struct Solution {
 };
 
 // ---------------------------------------------------------------------------
+// Counter encoding appended to the nonce to form the KDF password
+//   Uint32: 4-byte big-endian uint32 (counter mod 2^32), v2 default
+//   String: decimal ASCII digits, e.g. "42" (v1 compatibility)
+// ---------------------------------------------------------------------------
+
+enum class CounterMode { Uint32, String };
+
+// ---------------------------------------------------------------------------
 // Options for challenge creation
 // ---------------------------------------------------------------------------
 
@@ -66,11 +74,18 @@ struct CreateChallengeOptions {
     // keyPrefix (default keyLength / 2, clamped to the derived key length)
     std::optional<uint32_t> keyPrefixLength;
 
+    // Counter encoding used to derive the prefix in deterministic mode
+    CounterMode counterMode = CounterMode::Uint32;
+
     // HMAC secret for signing the challenge (required for verifySolution)
     std::string hmacSignatureSecret;
 
     // HMAC secret for signing the derived key (enables fast-path verification)
     std::string hmacKeySignatureSecret;
+
+    // HMAC digest for the challenge signature and keySignature:
+    // "SHA-256" (default), "SHA-384" or "SHA-512"
+    std::string hmacAlgorithm = "SHA-256";
 
     // Algorithm-specific parameters
     uint32_t memoryCost  = 0;
@@ -78,6 +93,10 @@ struct CreateChallengeOptions {
 
     // Optional expiry (unix timestamp in seconds, 0 = no expiry)
     int64_t expiresAt = 0;
+
+    // Optional metadata embedded in (and signed with) the parameters:
+    // a JSON object, e.g. R"({"userId":"42"})"
+    std::optional<std::string> data;
 };
 
 // ---------------------------------------------------------------------------
@@ -85,9 +104,19 @@ struct CreateChallengeOptions {
 // ---------------------------------------------------------------------------
 
 struct SolveChallengeOptions {
-    uint64_t counterStart = 0;
-    uint32_t counterStep  = 1;
-    uint32_t timeout      = 90000;  // milliseconds, 0 = no timeout
+    uint64_t    counterStart = 0;
+    uint32_t    counterStep  = 1;
+    uint32_t    timeout      = 90000;  // milliseconds, 0 = no timeout
+    CounterMode counterMode  = CounterMode::Uint32;
+};
+
+// ---------------------------------------------------------------------------
+// Options for verifying a solution (must match the issuing createChallenge)
+// ---------------------------------------------------------------------------
+
+struct VerifySolutionOptions {
+    std::string hmacAlgorithm = "SHA-256";  // "SHA-256", "SHA-384" or "SHA-512"
+    CounterMode counterMode   = CounterMode::Uint32;
 };
 
 // ---------------------------------------------------------------------------
@@ -185,12 +214,14 @@ std::optional<Solution> solveChallengeWorkers(
  * hmacSignatureSecret   – required to check challenge.signature
  * hmacKeySignatureSecret – used for fast-path key verification when
  *                          parameters.keySignature is set
+ * opts                   – hmacAlgorithm / counterMode used by the issuer
  */
 VerifyResult verifySolution(
-    const Challenge&   challenge,
-    const Solution&    solution,
-    const std::string& hmacSignatureSecret,
-    const std::string& hmacKeySignatureSecret = "");
+    const Challenge&             challenge,
+    const Solution&              solution,
+    const std::string&           hmacSignatureSecret,
+    const std::string&           hmacKeySignatureSecret = "",
+    const VerifySolutionOptions& opts                   = {});
 
 /**
  * Parse a URL-encoded verificationData string into typed fields.

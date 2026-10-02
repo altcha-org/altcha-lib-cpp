@@ -429,6 +429,104 @@ static void testCanonicalJsonMatchesJs() {
     END_TEST
 }
 
+// Issued by altcha-lib (JS) v2 createChallenge: PBKDF2/SHA-256, cost 1000,
+// counter 42, counterMode 'string', keyPrefixLength 4, hmacAlgorithm SHA-512,
+// secrets "sig-secret"/"key-secret", data {userId:"42",score:0.5}. Solved by
+// JS solveChallenge with counterMode 'string'.
+static const char* kJsOptionsChallenge =
+    R"({"parameters":{"algorithm":"PBKDF2/SHA-256","cost":1000,)"
+    R"("data":{"score":0.5,"userId":"42"},"keyLength":32,"keyPrefix":"14e1e72c",)"
+    R"("keySignature":"745a728a82d730c0e7946e92f76a7bd6f2abf91ec161fd16c9bf409206e845b2)"
+    R"(d6774bfb5f96c72bd57def4fca6f22a3f69be3e4101b8152053a93a1fe24ee1c",)"
+    R"("nonce":"ed0fb93c73349a7f2a3b000ad1c97ddf","salt":"5db7c2a226fb9f6d2713cde710c52e1b"},)"
+    R"("signature":"657aaebebd3215798db9ac1b34f5c7f928505b4b73f12f1e3171532ba92380d2)"
+    R"(fd34c05a340605b7ddb68ae4985effe67eb5fe8e84198b2b233b302bc330c11e"})";
+static const char* kJsOptionsDerivedKey =
+    "14e1e72c48f696279d384a19d1f66f6ad4eb1be176676e43d7b4dd7b8ffe524a";
+
+static void testJsOptionsInterop() {
+    TEST("hmacAlgorithm + counterMode 'string': JS challenge solves/verifies")
+
+    auto ch = challengeFromJson(kJsOptionsChallenge);
+
+    SolveChallengeOptions solveOpts;
+    solveOpts.counterMode = CounterMode::String;
+    auto sol = solveChallenge(ch, solveOpts);
+    ASSERT(sol.has_value());
+    ASSERT(sol->counter == 42);
+    ASSERT(sol->derivedKey == kJsOptionsDerivedKey);
+
+    VerifySolutionOptions verifyOpts;
+    verifyOpts.hmacAlgorithm = "SHA-512";
+    verifyOpts.counterMode   = CounterMode::String;
+
+    // Fast path (SHA-512 keySignature) and slow path (string-mode re-derive)
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "key-secret", verifyOpts).verified);
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "", verifyOpts).verified);
+
+    // Wrong HMAC algorithm: signature mismatch
+    VerifySolutionOptions wrongHmac;
+    wrongHmac.counterMode = CounterMode::String;
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "", wrongHmac).invalidSignature);
+
+    // Wrong counter mode: re-derived key differs
+    VerifySolutionOptions wrongMode;
+    wrongMode.hmacAlgorithm = "SHA-512";
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "", wrongMode).invalidSolution);
+
+    END_TEST
+}
+
+static void testCreateWithOptions() {
+    TEST("createChallenge: data, hmacAlgorithm, counterMode round trip")
+
+    CreateChallengeOptions opts;
+    opts.algorithm     = "SHA-256";
+    opts.cost          = 10;
+    opts.counter       = 7;
+    opts.counterMode   = CounterMode::String;
+    opts.hmacAlgorithm = "SHA-384";
+    opts.hmacSignatureSecret    = "sig-secret";
+    opts.hmacKeySignatureSecret = "key-secret";
+    opts.data = R"({"userId":"42","tags":["a","b"]})";
+
+    auto ch = challengeFromJson(challengeToJson(createChallenge(opts)));
+    ASSERT(ch.signature.size() == 96);               // SHA-384 hex
+    ASSERT(ch.parameters.keySignature.size() == 96);
+    ASSERT(ch.parameters.data == std::string(R"({"tags":["a","b"],"userId":"42"})"));
+
+    SolveChallengeOptions solveOpts;
+    solveOpts.counterMode = CounterMode::String;
+    auto sol = solveChallenge(ch, solveOpts);
+    ASSERT(sol.has_value());
+    ASSERT(sol->counter == 7);
+
+    VerifySolutionOptions verifyOpts;
+    verifyOpts.hmacAlgorithm = "SHA-384";
+    verifyOpts.counterMode   = CounterMode::String;
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "key-secret", verifyOpts).verified);
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "", verifyOpts).verified);
+
+    // data is signed
+    ch.parameters.data = R"({"userId":"43"})";
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "", verifyOpts).invalidSignature);
+
+    // data must be a JSON object; hmacAlgorithm must be supported
+    bool threw = false;
+    try { opts.data = "[1]"; createChallenge(opts); }
+    catch (const std::invalid_argument&) { threw = true; }
+    ASSERT(threw);
+
+    threw = false;
+    opts.data.reset();
+    opts.hmacAlgorithm = "MD5";
+    try { createChallenge(opts); }
+    catch (const std::invalid_argument&) { threw = true; }
+    ASSERT(threw);
+
+    END_TEST
+}
+
 // ---------------------------------------------------------------------------
 // Helper: build a minimal ServerSignaturePayload signed with hmacSecret
 // The verificationData is a URL-encoded string; we sign it the same way
@@ -615,6 +713,8 @@ int main() {
     testKeySignatureMalformedDerivedKey();
     testShaKeyLengthMatchesJs();
     testCanonicalJsonMatchesJs();
+    testJsOptionsInterop();
+    testCreateWithOptions();
     testParseVerificationData();
     testVerifyFieldsHash();
     testVerifyServerSignature();

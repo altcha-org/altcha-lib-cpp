@@ -144,6 +144,16 @@ altcha::Challenge ch = altcha::createChallenge(opts);
 // ch.parameters.keySignature is now populated
 ```
 
+**Other options** (same semantics as altcha-lib):
+
+```cpp
+opts.data          = R"({"userId":"42"})";      // JSON object, embedded and signed
+opts.hmacAlgorithm = "SHA-512";                   // "SHA-256" (default), "SHA-384", "SHA-512"
+opts.counterMode   = altcha::CounterMode::String; // v1-style decimal counter (default Uint32)
+```
+
+A challenge created with a non-default `hmacAlgorithm` or `counterMode` must be solved and verified with the same settings (`SolveChallengeOptions::counterMode`, `VerifySolutionOptions`).
+
 ### Solving a challenge
 
 **Single-threaded:**
@@ -178,7 +188,8 @@ auto sol = altcha::solveChallenge(ch, {}, &abort);
 altcha::VerifyResult result = altcha::verifySolution(
     ch, *sol,
     "server-secret",   // hmacSignatureSecret (required)
-    "key-secret"       // hmacKeySignatureSecret (optional, enables fast path)
+    "key-secret",      // hmacKeySignatureSecret (optional, enables fast path)
+    {}                 // VerifySolutionOptions: hmacAlgorithm, counterMode (defaults SHA-256, Uint32)
 );
 
 if (result.verified) {
@@ -291,7 +302,7 @@ altcha::ServerSignaturePayload p = altcha::serverSignaturePayloadFromJson(str);
 ### Solve a challenge
 
 ```sh
-altcha <challenge.json> [--workers N]
+altcha <challenge.json> [--workers N] [--counter-mode uint32|string]
 ```
 
 `--workers` defaults to `1`. Set a higher value to use multiple threads.
@@ -327,6 +338,10 @@ altcha --create [options]
 | `--secret S` | HMAC secret for challenge signature | none |
 | `--key-secret S` | HMAC secret for key signature | none |
 | `--counter N` | Deterministic mode: pre-solve at counter N | none |
+| `--counter-mode M` | Counter encoding: `uint32` or `string` | `uint32` |
+| `--key-prefix-length N` | Deterministic mode: prefix bytes to publish | key length / 2 |
+| `--hmac-algorithm H` | `SHA-256`, `SHA-384` or `SHA-512` | `SHA-256` |
+| `--data JSON` | JSON object embedded in the parameters | none |
 
 ```sh
 altcha --create \
@@ -341,6 +356,7 @@ altcha --create \
 
 ```sh
 altcha <challenge.json> --verify <solution.json> --secret <hmac_secret> [--key-secret <key_secret>]
+       [--hmac-algorithm H] [--counter-mode uint32|string]
 ```
 
 ```sh

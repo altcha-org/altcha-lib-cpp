@@ -1,5 +1,6 @@
 #pragma once
 
+#include <charconv>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -61,16 +62,27 @@ size_t deriveKeyInPlace(
 // ---------------------------------------------------------------------------
 // Build the password buffer in-place:
 //   buf[0..nonceSize-1] = nonce  (already set at init; caller keeps it)
-//   buf[nonceSize..nonceSize+3]  = big-endian uint32(counter)
-// Only updates the counter bytes; caller must have copied nonce once.
+//   Uint32: buf[nonceSize..+3] = big-endian uint32(counter)
+//   String: buf[nonceSize..]   = decimal digits of counter
+// Only writes the counter bytes; caller must have copied nonce once and sized
+// buf to at least nonceSize + kMaxCounterBytes. Returns the password length.
 // ---------------------------------------------------------------------------
 
-inline void updatePasswordCounter(uint8_t* buf, size_t nonceSize, uint64_t counter) {
+constexpr size_t kMaxCounterBytes = 20;  // digits of UINT64_MAX
+
+inline size_t writePasswordCounter(uint8_t* buf, size_t nonceSize,
+                                   uint64_t counter, CounterMode mode) {
+    if (mode == CounterMode::String) {
+        char* first = reinterpret_cast<char*>(buf + nonceSize);
+        auto r = std::to_chars(first, first + kMaxCounterBytes, counter);
+        return nonceSize + static_cast<size_t>(r.ptr - first);
+    }
     const uint32_t ctr = static_cast<uint32_t>(counter);
     buf[nonceSize + 0] = static_cast<uint8_t>((ctr >> 24) & 0xFF);
     buf[nonceSize + 1] = static_cast<uint8_t>((ctr >> 16) & 0xFF);
     buf[nonceSize + 2] = static_cast<uint8_t>((ctr >>  8) & 0xFF);
     buf[nonceSize + 3] = static_cast<uint8_t>( ctr        & 0xFF);
+    return nonceSize + 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +90,8 @@ inline void updatePasswordCounter(uint8_t* buf, size_t nonceSize, uint64_t count
 // (single call, may allocate)
 // ---------------------------------------------------------------------------
 
-std::vector<uint8_t> makePassword(const std::vector<uint8_t>& nonce, uint64_t counter);
+std::vector<uint8_t> makePassword(const std::vector<uint8_t>& nonce,
+                                  uint64_t counter, CounterMode mode);
 
 std::vector<uint8_t> deriveKey(
     const ChallengeParameters& params,

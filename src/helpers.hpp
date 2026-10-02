@@ -16,18 +16,18 @@ bool hexStartsWith(const std::string& data, const std::string& prefix);
 // Constant-time string comparison (both must be same length to return true)
 bool constantTimeEqual(const std::string& a, const std::string& b);
 
-// HMAC-SHA256 – returns hex-encoded digest
-std::string hmacSHA256(const std::string& key, const std::string& data);
-
 // SHA hash of a UTF-8 string – returns raw bytes.
 // algorithm: "SHA-256", "SHA-384", or "SHA-512"
 std::vector<uint8_t> sha(const std::string& algorithm, const std::string& data);
 
-// HMAC over raw bytes, returns hex-encoded digest.
+// HMAC over raw bytes / a UTF-8 string, returns hex-encoded digest.
 // algorithm: "SHA-256", "SHA-384", or "SHA-512"
 std::string hmacHex(const std::string& algorithm,
                     const std::string& key,
                     const std::vector<uint8_t>& data);
+std::string hmacHex(const std::string& algorithm,
+                    const std::string& key,
+                    const std::string& data);
 
 // Random bytes
 std::vector<uint8_t> randomBytes(size_t n);

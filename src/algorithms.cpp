@@ -161,15 +161,11 @@ size_t deriveKeyInPlace(
 // Convenience wrappers (allocating, used outside the hot path)
 // ---------------------------------------------------------------------------
 
-std::vector<uint8_t> makePassword(const std::vector<uint8_t>& nonce, uint64_t counter) {
-    uint32_t ctr = static_cast<uint32_t>(counter);
-    std::vector<uint8_t> pw;
-    pw.reserve(nonce.size() + 4);
-    pw.insert(pw.end(), nonce.begin(), nonce.end());
-    pw.push_back(static_cast<uint8_t>((ctr >> 24) & 0xFF));
-    pw.push_back(static_cast<uint8_t>((ctr >> 16) & 0xFF));
-    pw.push_back(static_cast<uint8_t>((ctr >>  8) & 0xFF));
-    pw.push_back(static_cast<uint8_t>( ctr        & 0xFF));
+std::vector<uint8_t> makePassword(const std::vector<uint8_t>& nonce,
+                                  uint64_t counter, CounterMode mode) {
+    std::vector<uint8_t> pw(nonce.size() + kMaxCounterBytes);
+    std::memcpy(pw.data(), nonce.data(), nonce.size());
+    pw.resize(writePasswordCounter(pw.data(), nonce.size(), counter, mode));
     return pw;
 }
 
