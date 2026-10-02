@@ -131,7 +131,8 @@ std::string json = altcha::challengeToJson(ch, /*pretty=*/true);
 **Deterministic mode** — pre-solve at a known counter (useful for testing or server-side difficulty tuning):
 
 ```cpp
-opts.counter = 5000; // key prefix will be the derived key at this counter
+opts.counter = 5000; // keyPrefix = first keyLength/2 bytes of the key derived at this counter
+opts.keyPrefixLength = 4; // optional: publish 4 bytes instead (default keyLength / 2)
 altcha::Challenge ch = altcha::createChallenge(opts);
 ```
 
