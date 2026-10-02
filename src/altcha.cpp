@@ -55,7 +55,8 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
         auto password = algorithms::makePassword(nonce, opts.counter.value(), opts.counterMode);
         auto key      = algorithms::deriveKey(p, salt, password);
 
-        if (!opts.hmacKeySignatureSecret.empty()) {
+        // As in altcha-lib, keySignature is only issued on signed challenges
+        if (!opts.hmacSignatureSecret.empty() && !opts.hmacKeySignatureSecret.empty()) {
             // Sign the full raw derived key, not the published prefix
             p.keySignature = helpers::hmacHex(
                 opts.hmacAlgorithm, opts.hmacKeySignatureSecret, key);

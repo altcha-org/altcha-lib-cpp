@@ -262,6 +262,28 @@ static void testDeterministicPrefixNotForgeable() {
     END_TEST
 }
 
+static void testUnsignedChallengeHasNoKeySignature() {
+    TEST("createChallenge: no hmacSignatureSecret means no keySignature")
+
+    CreateChallengeOptions opts;
+    opts.algorithm = "SHA-256";
+    opts.cost      = 10;
+    opts.counter   = 42;
+    opts.hmacKeySignatureSecret = "key-secret";
+
+    auto ch = createChallenge(opts);
+    ASSERT(ch.signature.empty());
+    ASSERT(ch.parameters.keySignature.empty());
+    ASSERT(challengeToJson(ch).find("ignature") == std::string::npos);
+
+    // Still solvable at the deterministic counter
+    auto sol = solveChallenge(ch);
+    ASSERT(sol.has_value());
+    ASSERT(sol->counter == 42);
+
+    END_TEST
+}
+
 static void testCreateKeyPrefixDefaultAndPrecedence() {
     TEST("createChallenge: keyPrefix defaults to '00', counter overrides it")
 
@@ -807,6 +829,7 @@ int main() {
     testKeySignatureFastPath();
     testDeterministicPrefixNotForgeable();
     testCreateKeyPrefixDefaultAndPrecedence();
+    testUnsignedChallengeHasNoKeySignature();
     testKeyPrefixLength();
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();
