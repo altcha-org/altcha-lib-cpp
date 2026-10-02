@@ -283,6 +283,57 @@ static void testKeyPrefixLength() {
     END_TEST
 }
 
+// Challenge and solution issued by altcha-lib (JS) v2 createChallenge with
+// PBKDF2/SHA-256, cost 1000, counter 42, hmacSignatureSecret "sig-secret",
+// hmacKeySignatureSecret "key-secret". keySignature is HMAC over the raw key.
+static const char* kJsChallenge =
+    R"({"parameters":{"algorithm":"PBKDF2/SHA-256","cost":1000,"keyLength":32,)"
+    R"("keyPrefix":"08d1e13f35faa45ea45ebf574d309e94",)"
+    R"("keySignature":"abb013e859d38fdf122367e27b03d4027f52c556b5fd92d5b9f7ea979fbbabca",)"
+    R"("nonce":"85fa5082d2e92b08e0b92ce3caa7aa8f","salt":"83ea274ee9aeb4c9273013582da7f008"},)"
+    R"("signature":"adbf6cd9faf04556e46ab815380aea779eff875a5cbece02be09dff2f6d3f2b4"})";
+static const char* kJsDerivedKey =
+    "08d1e13f35faa45ea45ebf574d309e94369d795fba0bdc363b1cad9e8df57179";
+
+static void testKeySignatureJsInterop() {
+    TEST("keySignature: JS-issued challenge verifies on the fast path")
+
+    auto ch = challengeFromJson(kJsChallenge);
+
+    Solution sol;
+    sol.counter    = 42;
+    sol.derivedKey = kJsDerivedKey;
+
+    auto res = verifySolution(ch, sol, "sig-secret", "key-secret");
+    ASSERT(res.verified);
+    ASSERT(!res.invalidSolution);
+
+    // Fast path does not re-derive: a wrong key with the right counter fails
+    sol.derivedKey[0] = sol.derivedKey[0] == '0' ? '1' : '0';
+    res = verifySolution(ch, sol, "sig-secret", "key-secret");
+    ASSERT(!res.verified);
+    ASSERT(res.invalidSolution);
+
+    END_TEST
+}
+
+static void testKeySignatureMalformedDerivedKey() {
+    TEST("keySignature: malformed derivedKey is an invalid solution")
+
+    auto ch = challengeFromJson(kJsChallenge);
+
+    for (const char* bad : {"abc", "zz", ""}) {
+        Solution sol;
+        sol.counter    = 42;
+        sol.derivedKey = bad;
+        auto res = verifySolution(ch, sol, "sig-secret", "key-secret");
+        ASSERT(!res.verified);
+        ASSERT(res.invalidSolution);
+    }
+
+    END_TEST
+}
+
 // ---------------------------------------------------------------------------
 // Helper: build a minimal ServerSignaturePayload signed with hmacSecret
 // The verificationData is a URL-encoded string; we sign it the same way
@@ -465,6 +516,8 @@ int main() {
     testKeySignatureFastPath();
     testDeterministicPrefixNotForgeable();
     testKeyPrefixLength();
+    testKeySignatureJsInterop();
+    testKeySignatureMalformedDerivedKey();
     testParseVerificationData();
     testVerifyFieldsHash();
     testVerifyServerSignature();

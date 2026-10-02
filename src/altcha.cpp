@@ -52,9 +52,9 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
         auto key      = algorithms::deriveKey(p, salt, password);
 
         if (!opts.hmacKeySignatureSecret.empty()) {
-            // Sign the full derived key, not the published prefix
-            p.keySignature = helpers::hmacSHA256(
-                opts.hmacKeySignatureSecret, helpers::bufferToHex(key));
+            // Sign the full raw derived key, not the published prefix
+            p.keySignature = helpers::hmacHex(
+                "SHA-256", opts.hmacKeySignatureSecret, key);
         }
 
         key.resize(std::min<size_t>(
@@ -362,9 +362,19 @@ VerifyResult verifySolution(
 
     // 3. Verify derived key
     if (!p.keySignature.empty() && !hmacKeySignatureSecret.empty()) {
-        // Fast path: verify HMAC(derivedKey, hmacKeySignatureSecret)
-        std::string expectedKeySig = helpers::hmacSHA256(
-            hmacKeySignatureSecret, solution.derivedKey);
+        // Fast path: verify HMAC(hmacKeySignatureSecret, raw derived key bytes).
+        // solution.derivedKey is client-supplied; malformed hex is an invalid
+        // solution, not an error.
+        std::vector<uint8_t> derivedKey;
+        try {
+            derivedKey = helpers::hexToBuffer(solution.derivedKey);
+        } catch (const std::invalid_argument&) {
+            result.invalidSolution = true;
+            result.time = helpers::nowMs() - startMs;
+            return result;
+        }
+        std::string expectedKeySig = helpers::hmacHex(
+            "SHA-256", hmacKeySignatureSecret, derivedKey);
         if (!helpers::constantTimeEqual(p.keySignature, expectedKeySig)) {
             result.invalidSolution = true;
             result.time = helpers::nowMs() - startMs;
