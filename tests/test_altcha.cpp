@@ -262,6 +262,39 @@ static void testDeterministicPrefixNotForgeable() {
     END_TEST
 }
 
+static void testCreateKeyPrefixDefaultAndPrecedence() {
+    TEST("createChallenge: keyPrefix defaults to '00', counter overrides it")
+
+    CreateChallengeOptions opts;
+    opts.algorithm = "SHA-256";
+    opts.cost      = 10;
+    opts.hmacSignatureSecret    = "sig-secret";
+    opts.hmacKeySignatureSecret = "key-secret";
+
+    // Default: '00' prefix, so solving requires work (no counter-0 freebie
+    // unless the key at counter 0 happens to start with 00)
+    auto ch = createChallenge(opts);
+    ASSERT(ch.parameters.keyPrefix == "00");
+    auto sol = solveChallenge(ch);
+    ASSERT(sol.has_value());
+    ASSERT(sol->derivedKey.compare(0, 2, "00") == 0);
+    ASSERT(verifySolution(ch, *sol, "sig-secret").verified);
+
+    // An explicit keyPrefix is ignored when counter is set: the prefix is
+    // derived at the counter and keySignature is issued
+    opts.keyPrefix = "00";
+    opts.counter   = 42;
+    ch = createChallenge(opts);
+    ASSERT(ch.parameters.keyPrefix.size() == 32);
+    ASSERT(!ch.parameters.keySignature.empty());
+    sol = solveChallenge(ch);
+    ASSERT(sol.has_value());
+    ASSERT(sol->counter == 42);
+    ASSERT(verifySolution(ch, *sol, "sig-secret", "key-secret").verified);
+
+    END_TEST
+}
+
 static void testKeyPrefixLength() {
     TEST("keyPrefixLength controls published prefix size")
 
@@ -708,6 +741,7 @@ int main() {
     testJsonRoundtrip();
     testKeySignatureFastPath();
     testDeterministicPrefixNotForgeable();
+    testCreateKeyPrefixDefaultAndPrecedence();
     testKeyPrefixLength();
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();

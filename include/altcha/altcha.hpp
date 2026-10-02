@@ -64,8 +64,9 @@ struct CreateChallengeOptions {
     uint32_t    cost        = 50000;
     uint32_t    keyLength   = 32;
 
-    // Optional: force a specific key prefix (e.g. for testing)
-    std::string keyPrefix;
+    // Prefix the solver must match (hex). Ignored when counter is set.
+    // An empty string disables the proof of work (any key matches).
+    std::string keyPrefix = "00";
 
     // Optional: create a deterministic challenge pre-solved at this counter
     std::optional<uint64_t> counter;

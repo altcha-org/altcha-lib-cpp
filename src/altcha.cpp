@@ -45,10 +45,8 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     p.nonce = helpers::bufferToHex(helpers::randomBytes(16));
     p.salt  = helpers::bufferToHex(helpers::randomBytes(16));
 
-    if (!opts.keyPrefix.empty()) {
-        // Forced key prefix (e.g. for testing)
-        p.keyPrefix = opts.keyPrefix;
-    } else if (opts.counter.has_value()) {
+    // As in altcha-lib: a counter always wins over keyPrefix
+    if (opts.counter.has_value()) {
         // Deterministic mode: derive the key at the given counter and publish
         // only its first keyPrefixLength bytes. Publishing the whole key
         // would let a client submit keyPrefix as derivedKey without any work.
@@ -67,9 +65,7 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
             opts.keyPrefixLength.value_or(p.keyLength / 2), key.size()));
         p.keyPrefix = helpers::bufferToHex(key);
     } else {
-        // Default: empty prefix → every solution matches immediately
-        // (useful only for tests; real usage should set a non-trivial prefix)
-        p.keyPrefix = "";
+        p.keyPrefix = opts.keyPrefix;
     }
 
     // Sign the challenge parameters

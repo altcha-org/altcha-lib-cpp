@@ -123,6 +123,7 @@ opts.algorithm             = "PBKDF2/SHA-256";
 opts.cost                  = 5000;
 opts.hmacSignatureSecret   = "server-secret";   // signs the challenge
 opts.expiresAt             = time(nullptr) + 600; // expires in 10 minutes
+// opts.keyPrefix defaults to "00" (~256 attempts); longer hex prefix = harder
 
 altcha::Challenge ch = altcha::createChallenge(opts);
 std::string json = altcha::challengeToJson(ch, /*pretty=*/true);
@@ -131,7 +132,7 @@ std::string json = altcha::challengeToJson(ch, /*pretty=*/true);
 **Deterministic mode** — pre-solve at a known counter (useful for testing or server-side difficulty tuning):
 
 ```cpp
-opts.counter = 5000; // keyPrefix = first keyLength/2 bytes of the key derived at this counter
+opts.counter = 5000; // keyPrefix = first keyLength/2 bytes of the key derived at this counter (overrides opts.keyPrefix)
 opts.keyPrefixLength = 4; // optional: publish 4 bytes instead (default keyLength / 2)
 altcha::Challenge ch = altcha::createChallenge(opts);
 ```
