@@ -10,9 +10,6 @@ namespace altcha::helpers {
 std::string              bufferToHex(const std::vector<uint8_t>& buf);
 std::vector<uint8_t>     hexToBuffer(const std::string& hex);
 
-// Check if hex string `data` starts with hex string `prefix`
-bool hexStartsWith(const std::string& data, const std::string& prefix);
-
 // Constant-time string comparison (both must be same length to return true)
 bool constantTimeEqual(const std::string& a, const std::string& b);
 

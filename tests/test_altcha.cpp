@@ -404,6 +404,71 @@ static void testShaKeyLengthMatchesJs() {
     END_TEST
 }
 
+// One base challenge (SHA-256, cost 10, fixed nonce/salt) signed by
+// altcha-lib (JS) signChallenge with "sig-secret" under each keyPrefix.
+// jsSolves: JS solveChallenge finds counter/derivedKey. Otherwise JS never
+// matches (times out), and counter/derivedKey is a sibling prefix's solution
+// that JS verifySolution rejects with invalidSolution.
+struct PrefixFixture {
+    const char* keyPrefix; const char* signature;
+    bool jsSolves; uint64_t counter; const char* derivedKey;
+};
+static const PrefixFixture kJsPrefixFixtures[] = {
+    // Even length: each pair is setUint8(parseInt(pair, 16)); NaN → 0
+    {"zz", "50b26e32bf2b28df4f6c1d4c14525d2da702d84386d5dc7168845a01c8d67fb5",
+     true, 102, "00ecf138ef2772fc4f9f139fb881e46df73b05aafd5f8a6f6673549e6bea8711"},
+    {"az", "d21d1c24697ef6da4dc3efb945c9a522dae4e4f903f21e586072adca061906ff",
+     true, 298, "0a9dc324fb7952c212464b3aa655834ddcad5a2a18b006145b47cf147df03443"},
+    {"-f", "74b013a28613c02c2c38fe5ffd6cb32bc63d7c934fddcfc3767e21050fc7c28c",
+     true, 89,  "f15ad163e74bf60120aaae9bc2dc852eb158eeab848fdfe6908a25dcac9b341e"},
+    {" f", "23a5e854e620adbf402782e705952bfdbe44488317bcb58fb887eeeebe206905",
+     true, 139, "0fbdb96230594a4e8738265cb619e0799a37580a636463caf5b55a9378ee0b97"},
+    {"0x", "906268f03931a843cf587585a1dc8a0b4d7a565dd6f27f38f63ffc5da639891e",
+     true, 102, "00ecf138ef2772fc4f9f139fb881e46df73b05aafd5f8a6f6673549e6bea8711"},
+    {"F2", "9c15b29d8edced88d693e8c5f6009f23900d76b7d5e4a458ef249b0f14a2b283",
+     true, 91,  "f2bd18445353f1e28da90acaf1f6e021c40a4f9928f7ad383cdf77a19ab5ce8f"},
+    // Odd length: lowercase-hex(key).startsWith(keyPrefix), case-sensitive
+    {"abc", "9f720a57b10286d133750c5b21257ae1fc27c7a83058e2a6a01cbcf000cdc7df",
+     true, 274, "abcd817d12b8d7d90f1dcde9212c6def70ab0927f69d4762d4d702637578ca43"},
+    {"ABC", "9c611ebef0e827dc6c6af579fc39aadf742a6e1185423c92d8302d283a0b0c04",
+     false, 274, "abcd817d12b8d7d90f1dcde9212c6def70ab0927f69d4762d4d702637578ca43"},
+    {"z", "c7544dd0b5e8ead40afd8868c5515451a582e47ce10562db7b685b96d69e1bc7",
+     false, 24, "04e9126559555aaff4afa1af0db86179dd5ddb32ebe083eef975d614c4056b85"},
+};
+
+static void testKeyPrefixEdgeCasesMatchJs() {
+    TEST("keyPrefix: odd/uppercase/invalid chars match JS solve + verify")
+
+    for (const auto& f : kJsPrefixFixtures) {
+        auto ch = challengeFromJson(
+            std::string(R"({"parameters":{"algorithm":"SHA-256","cost":10,"keyLength":32,"keyPrefix":")")
+            + f.keyPrefix
+            + R"(","nonce":"0123456789abcdef0123456789abcdef","salt":"fedcba9876543210fedcba9876543210"},"signature":")"
+            + f.signature + "\"}");
+
+        SolveChallengeOptions solveOpts;
+        solveOpts.timeout = 300;
+        auto sol = solveChallenge(ch, solveOpts);
+
+        Solution jsSol;
+        jsSol.counter    = f.counter;
+        jsSol.derivedKey = f.derivedKey;
+        auto res = verifySolution(ch, jsSol, "sig-secret");
+
+        if (f.jsSolves) {
+            ASSERT(sol.has_value());
+            ASSERT(sol->counter == f.counter);
+            ASSERT(sol->derivedKey == f.derivedKey);
+            ASSERT(res.verified);
+        } else {
+            ASSERT(!sol.has_value());
+            ASSERT(res.invalidSolution);
+        }
+    }
+
+    END_TEST
+}
+
 // Challenge issued by altcha-lib (JS) v2 createChallenge (PBKDF2/SHA-256,
 // cost 100, keyPrefix "0", hmacSignatureSecret "sig-secret") with data,
 // memoryCost 0, parallelism 0 and fractional expiresAt. The transport text is
@@ -746,6 +811,7 @@ int main() {
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();
     testShaKeyLengthMatchesJs();
+    testKeyPrefixEdgeCasesMatchJs();
     testCanonicalJsonMatchesJs();
     testJsOptionsInterop();
     testCreateWithOptions();

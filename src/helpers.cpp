@@ -53,18 +53,6 @@ std::vector<uint8_t> hexToBuffer(const std::string& hex) {
     return out;
 }
 
-bool hexStartsWith(const std::string& data, const std::string& prefix) {
-    if (prefix.empty()) return true;
-    if (prefix.size() > data.size()) return false;
-    // Compare prefix.size() bytes of the hex strings directly (both lowercase)
-    for (size_t i = 0; i < prefix.size(); ++i) {
-        char d = (data[i] >= 'A' && data[i] <= 'F') ? data[i] + 32 : data[i];
-        char p = (prefix[i] >= 'A' && prefix[i] <= 'F') ? prefix[i] + 32 : prefix[i];
-        if (d != p) return false;
-    }
-    return true;
-}
-
 // ---------------------------------------------------------------------------
 // Constant-time comparison
 // ---------------------------------------------------------------------------

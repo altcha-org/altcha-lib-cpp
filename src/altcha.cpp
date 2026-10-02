@@ -80,35 +80,68 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
 }
 
 // ---------------------------------------------------------------------------
-// Prefix check on raw bytes – avoids converting the full key to hex
-//
-// keyPrefix is a lowercase hex string, e.g. "bb88101a".
-// We compare the leading bytes of derivedKey directly against the decoded
-// prefix bytes, and handle an odd-length prefix (half-byte) as well.
+// Prefix check on raw bytes – avoids converting the full key to hex.
+// Mirrors altcha-lib (JS) exactly:
+//   even length: bufferStartsWith(key, hexToBuffer(keyPrefix)), where each
+//                pair is setUint8(parseInt(pair, 16)) – lenient, NaN → 0
+//   odd length:  bufferToHex(key).startsWith(keyPrefix) – case-sensitive
+//                against lowercase hex, so any char outside [0-9a-f] never
+//                matches
 // ---------------------------------------------------------------------------
 
-struct PrefixCheck {
-    std::vector<uint8_t> fullBytes;   // decoded full bytes of keyPrefix
-    uint8_t              partialHigh; // high nibble of the next byte, if odd
-    bool                 hasPartial;  // true if keyPrefix had odd length
+static int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
 
-    explicit PrefixCheck(const std::string& hexPrefix) {
-        size_t len = hexPrefix.size();
-        size_t fullByteCount = len / 2;
-        fullBytes = helpers::hexToBuffer(hexPrefix.substr(0, fullByteCount * 2));
-        hasPartial = (len % 2) != 0;
-        if (hasPartial) {
-            char c = hexPrefix[len - 1];
-            int  n = (c >= '0' && c <= '9') ? c - '0' :
-                     (c >= 'a' && c <= 'f') ? c - 'a' + 10 :
-                     (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0;
-            partialHigh = static_cast<uint8_t>(n << 4);
-        } else {
-            partialHigh = 0;
+// setUint8(parseInt(a + b, 16)) for ASCII input: optional leading
+// whitespace, sign and "0x", then the longest run of hex digits; no digits
+// (NaN) → 0; negative values wrap modulo 256 like ToUint8.
+static uint8_t jsParseHexPair(char a, char b) {
+    const char s[2] = {a, b};
+    size_t i = 0;
+    while (i < 2 && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r'))) ++i;
+    int sign = 1;
+    if (i < 2 && (s[i] == '+' || s[i] == '-')) sign = s[i++] == '-' ? -1 : 1;
+    if (i == 0 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) i = 2;
+    int value = 0;
+    for (int d; i < 2 && (d = hexDigit(s[i])) >= 0; ++i) value = value * 16 + d;
+    return static_cast<uint8_t>(sign * value);
+}
+
+static int lowerHexDigit(char c) {
+    return (c >= 'A' && c <= 'F') ? -1 : hexDigit(c);
+}
+
+struct PrefixCheck {
+    std::vector<uint8_t> fullBytes;           // leading bytes to compare
+    uint8_t              partialHigh = 0;     // high nibble of the next byte, if odd
+    bool                 hasPartial  = false; // true if keyPrefix had odd length
+    bool                 never       = false; // odd prefix with a non-[0-9a-f] char
+
+    explicit PrefixCheck(const std::string& keyPrefix) {
+        const size_t len = keyPrefix.size();
+        if (len % 2 == 0) {
+            fullBytes.reserve(len / 2);
+            for (size_t i = 0; i < len; i += 2)
+                fullBytes.push_back(jsParseHexPair(keyPrefix[i], keyPrefix[i + 1]));
+            return;
         }
+        for (char c : keyPrefix) {
+            if (lowerHexDigit(c) < 0) { never = true; return; }
+        }
+        fullBytes.reserve(len / 2);
+        for (size_t i = 0; i + 1 < len; i += 2)
+            fullBytes.push_back(static_cast<uint8_t>(
+                (lowerHexDigit(keyPrefix[i]) << 4) | lowerHexDigit(keyPrefix[i + 1])));
+        hasPartial  = true;
+        partialHigh = static_cast<uint8_t>(lowerHexDigit(keyPrefix[len - 1]) << 4);
     }
 
     bool matches(const uint8_t* key, size_t keyLen) const {
+        if (never) return false;
         if (fullBytes.size() > keyLen) return false;
         if (std::memcmp(key, fullBytes.data(), fullBytes.size()) != 0) return false;
         if (hasPartial) {
@@ -404,7 +437,7 @@ VerifyResult verifySolution(
         }
 
         // Also confirm the derived key matches the required prefix
-        if (!helpers::hexStartsWith(hexKey, p.keyPrefix)) {
+        if (!PrefixCheck{p.keyPrefix}.matches(key.data(), key.size())) {
             result.invalidSolution = true;
             result.time = helpers::nowMs() - startMs;
             return result;
