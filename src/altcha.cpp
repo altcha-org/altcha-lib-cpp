@@ -48,12 +48,22 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     // As in altcha-lib: a counter always wins over keyPrefix
     if (opts.counter.has_value()) {
         // Deterministic mode: derive the key at the given counter and publish
-        // only its first keyPrefixLength bytes. Publishing the whole key
-        // would let a client submit keyPrefix as derivedKey without any work.
+        // only its first keyPrefixLength bytes. Publishing the whole key (or
+        // nothing) would let a client pass without any work, so such a
+        // keyPrefixLength is rejected. Bounds use the actual key size: SHA
+        // keys are truncated to the digest size, not padded to keyLength.
         auto salt     = helpers::hexToBuffer(p.salt);
         auto nonce    = helpers::hexToBuffer(p.nonce);
         auto password = algorithms::makePassword(nonce, opts.counter.value(), opts.counterMode);
         auto key      = algorithms::deriveKey(p, salt, password);
+
+        const size_t prefixLen = opts.keyPrefixLength.value_or(key.size() / 2);
+        if (prefixLen == 0 || prefixLen >= key.size()) {
+            throw std::invalid_argument(
+                "createChallenge: keyPrefixLength must be between 1 and " +
+                std::to_string(key.size() - 1) + " (derived key is " +
+                std::to_string(key.size()) + " bytes)");
+        }
 
         // As in altcha-lib, keySignature is only issued on signed challenges
         if (!opts.hmacSignatureSecret.empty() && !opts.hmacKeySignatureSecret.empty()) {
@@ -62,8 +72,7 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
                 opts.hmacAlgorithm, opts.hmacKeySignatureSecret, key);
         }
 
-        key.resize(std::min<size_t>(
-            opts.keyPrefixLength.value_or(p.keyLength / 2), key.size()));
+        key.resize(prefixLen);
         p.keyPrefix = helpers::bufferToHex(key);
     } else {
         p.keyPrefix = opts.keyPrefix;

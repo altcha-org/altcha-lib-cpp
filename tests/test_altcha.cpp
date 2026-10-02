@@ -376,6 +376,47 @@ static void testKeyPrefixLength() {
     END_TEST
 }
 
+static void testKeyPrefixLengthBounds() {
+    TEST("keyPrefixLength: 0 or >= derived key size throws; SHA default is safe")
+
+    auto throws = [](CreateChallengeOptions o) {
+        try { createChallenge(o); } catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+
+    CreateChallengeOptions opts;
+    opts.algorithm = "PBKDF2/SHA-256";
+    opts.cost      = 10;
+    opts.counter   = 3;
+    opts.hmacSignatureSecret = "secret";
+
+    opts.keyPrefixLength = 0;
+    ASSERT(throws(opts));
+    opts.keyPrefixLength = 32;   // == keyLength: whole key
+    ASSERT(throws(opts));
+    opts.keyPrefixLength = 31;
+    ASSERT(createChallenge(opts).parameters.keyPrefix.size() == 62);
+
+    // SHA-256 with keyLength 64: the derived key is only the 32-byte digest
+    opts.algorithm = "SHA-256";
+    opts.keyLength = 64;
+    opts.keyPrefixLength = 32;   // < keyLength but == actual key size
+    ASSERT(throws(opts));
+
+    // Default is half the actual key (16 bytes), not keyLength / 2 (whole key)
+    opts.keyPrefixLength.reset();
+    auto ch = createChallenge(opts);
+    ASSERT(ch.parameters.keyPrefix.size() == 32);
+
+    // Forging with the published prefix still fails
+    Solution forged;
+    forged.counter    = 3;
+    forged.derivedKey = ch.parameters.keyPrefix;
+    ASSERT(verifySolution(ch, forged, "secret").invalidSolution);
+
+    END_TEST
+}
+
 // Challenge and solution issued by altcha-lib (JS) v2 createChallenge with
 // PBKDF2/SHA-256, cost 1000, counter 42, hmacSignatureSecret "sig-secret",
 // hmacKeySignatureSecret "key-secret". keySignature is HMAC over the raw key.
@@ -870,6 +911,7 @@ int main() {
     testCreateKeyPrefixDefaultAndPrecedence();
     testUnsignedChallengeHasNoKeySignature();
     testKeyPrefixLength();
+    testKeyPrefixLengthBounds();
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();
     testShaKeyLengthMatchesJs();

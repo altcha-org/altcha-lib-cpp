@@ -72,7 +72,10 @@ struct CreateChallengeOptions {
     std::optional<uint64_t> counter;
 
     // Deterministic mode only: number of derived-key bytes published as
-    // keyPrefix (default keyLength / 2, clamped to the derived key length)
+    // keyPrefix (default: half the derived key). Must be in
+    // [1, derived key size - 1], else createChallenge throws
+    // std::invalid_argument. The derived key size is keyLength, except for
+    // SHA where it is min(keyLength, digest size).
     std::optional<uint32_t> keyPrefixLength;
 
     // Counter encoding used to derive the prefix in deterministic mode
