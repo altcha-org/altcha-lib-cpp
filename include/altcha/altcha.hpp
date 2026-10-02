@@ -21,9 +21,19 @@ struct ChallengeParameters {
     uint32_t    keyLength   = 32;
     std::string keyPrefix;           // required hex prefix for derived key
     std::string keySignature;        // optional HMAC of derived key (deterministic mode)
-    uint32_t    memoryCost  = 0;
-    uint32_t    parallelism = 0;
-    int64_t     expiresAt   = 0;     // unix timestamp (seconds), 0 = no expiry
+
+    // Optional fields: nullopt = absent from the JSON. A present 0 is kept and
+    // signed, as altcha-lib (JS) does.
+    std::optional<uint32_t> memoryCost;
+    std::optional<uint32_t> parallelism;
+    std::optional<double>   expiresAt;   // unix timestamp (seconds); <= 0 = no expiry
+
+    // Raw JSON value of the "data" parameter (e.g. R"({"a":1})"), if present
+    std::optional<std::string> data;
+
+    // Unknown parameter keys → raw JSON values. Preserved so they are covered
+    // by the challenge signature. Keys of the named fields above are ignored.
+    std::map<std::string, std::string> extra;
 };
 
 struct Challenge {

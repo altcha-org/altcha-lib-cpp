@@ -371,6 +371,64 @@ static void testShaKeyLengthMatchesJs() {
     END_TEST
 }
 
+// Challenge issued by altcha-lib (JS) v2 createChallenge (PBKDF2/SHA-256,
+// cost 100, keyPrefix "0", hmacSignatureSecret "sig-secret") with data,
+// memoryCost 0, parallelism 0 and fractional expiresAt. The transport text is
+// deliberately non-canonical (key order, 1.0, 0.10, 1E21, 1e-6, 0.0000001,
+// 2^53+1); JS signs JSON.stringify(sortKeys(JSON.parse(...))) and verifies it.
+static const char* kJsDataChallenge =
+    R"({"parameters":{"algorithm":"PBKDF2/SHA-256","cost":100,"data":{"z":1.0,)"
+    R"("a":"é ✓ \"q\"\n\u0001","big":1E21,"bigint":9007199254740993,"f":0.10,)"
+    R"("large":123456789012345680000,"n":null,"neg":-1.5e-10,"small":1e-6,)"
+    R"("t":true,"tiny":0.0000001},"expiresAt":4102444800.25,"keyLength":32,)"
+    R"("keyPrefix":"0","memoryCost":0,"nonce":"57312ed519136aeef42e5ae620ddf2d2",)"
+    R"("parallelism":0,"salt":"4613e8def9ae0baae983c5f76d2dc370"},)"
+    R"("signature":"45a6d72a473362265637f68a61759e8cbce7d2aea11ba68a811c2c7ad61d9cc4"})";
+
+// Same parameters plus an unknown key, re-signed by JS signChallenge
+static const char* kJsExtraKeyChallenge =
+    R"({"parameters":{"algorithm":"PBKDF2/SHA-256","cost":100,)"
+    R"("custom":{"b":[1,2.5],"a":"x"},"data":{"a":"é ✓ \"q\"\n\u0001","big":1e+21,)"
+    R"("bigint":9007199254740992,"f":0.1,"large":123456789012345680000,"n":null,)"
+    R"("neg":-1.5e-10,"small":0.000001,"t":true,"tiny":1e-7,"z":1},)"
+    R"("expiresAt":4102444800.25,"keyLength":32,"keyPrefix":"0","memoryCost":0,)"
+    R"("nonce":"57312ed519136aeef42e5ae620ddf2d2","parallelism":0,)"
+    R"("salt":"4613e8def9ae0baae983c5f76d2dc370"},)"
+    R"("signature":"104bc438c41fe78f76fe9f0e901abeed7831a9eb541ea18b837e594770b3d97a"})";
+
+static void testCanonicalJsonMatchesJs() {
+    TEST("Canonical JSON: data, zero fields, extra keys match JS signature")
+
+    Solution sol;
+    sol.counter    = 15;
+    sol.derivedKey = "0a28aca6e67151122037b75499e3a1fbf353c503da728673f4779d11c2c37244";
+
+    for (const char* text : {kJsDataChallenge, kJsExtraKeyChallenge}) {
+        auto ch = challengeFromJson(text);
+        ASSERT(verifySolution(ch, sol, "sig-secret").verified);
+
+        // Survives a C++ serialization round trip
+        auto ch2 = challengeFromJson(challengeToJson(ch));
+        ASSERT(verifySolution(ch2, sol, "sig-secret").verified);
+
+        // A present memoryCost 0 is signed: dropping it breaks the signature
+        ch2.parameters.memoryCost.reset();
+        auto res = verifySolution(ch2, sol, "sig-secret");
+        ASSERT(!res.verified);
+        ASSERT(res.invalidSignature);
+    }
+
+    auto ch = challengeFromJson(kJsExtraKeyChallenge);
+    ch.parameters.extra["custom"] = R"({"a":"y","b":[1,2.5]})";
+    ASSERT(verifySolution(ch, sol, "sig-secret").invalidSignature);
+
+    ch = challengeFromJson(kJsDataChallenge);
+    ch.parameters.data = R"({"z":2})";
+    ASSERT(verifySolution(ch, sol, "sig-secret").invalidSignature);
+
+    END_TEST
+}
+
 // ---------------------------------------------------------------------------
 // Helper: build a minimal ServerSignaturePayload signed with hmacSecret
 // The verificationData is a URL-encoded string; we sign it the same way
@@ -556,6 +614,7 @@ int main() {
     testKeySignatureJsInterop();
     testKeySignatureMalformedDerivedKey();
     testShaKeyLengthMatchesJs();
+    testCanonicalJsonMatchesJs();
     testParseVerificationData();
     testVerifyFieldsHash();
     testVerifyServerSignature();

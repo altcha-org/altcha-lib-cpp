@@ -31,9 +31,9 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     p.algorithm  = opts.algorithm.empty() ? "PBKDF2/SHA-256" : opts.algorithm;
     p.cost       = opts.cost;
     p.keyLength  = opts.keyLength > 0 ? opts.keyLength : 32;
-    p.memoryCost  = opts.memoryCost;
-    p.parallelism = opts.parallelism;
-    p.expiresAt   = opts.expiresAt;
+    if (opts.memoryCost  > 0) p.memoryCost  = opts.memoryCost;
+    if (opts.parallelism > 0) p.parallelism = opts.parallelism;
+    if (opts.expiresAt   > 0) p.expiresAt   = static_cast<double>(opts.expiresAt);
 
     // Generate random 16-byte nonce and salt
     p.nonce = helpers::bufferToHex(helpers::randomBytes(16));
@@ -182,7 +182,7 @@ static std::optional<Solution> solveWorker(
             algType, md, ctx,
             salt.data(), salt.size(),
             passwordBuf.data(), pwSize,
-            params.cost, params.memoryCost, params.parallelism,
+            params.cost, params.memoryCost.value_or(0), params.parallelism.value_or(0),
             keyBuf.data(), keyLen,
             scratchPtr, scratch.size());
 
@@ -338,7 +338,7 @@ VerifyResult verifySolution(
     const auto& p = challenge.parameters;
 
     // 1. Check expiry
-    if (p.expiresAt > 0 && p.expiresAt < helpers::nowSeconds()) {
+    if (p.expiresAt && *p.expiresAt > 0 && *p.expiresAt < helpers::nowSeconds()) {
         result.expired = true;
         result.time    = helpers::nowMs() - startMs;
         return result;

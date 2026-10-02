@@ -205,7 +205,7 @@ std::vector<uint8_t> deriveKey(
             algType, md, ctx,
             salt.data(), salt.size(),
             password.data(), password.size(),
-            params.cost, params.memoryCost, params.parallelism,
+            params.cost, params.memoryCost.value_or(0), params.parallelism.value_or(0),
             out.data(), keyLen,
             scratchPtr, scratch.size());
     } catch (...) {
