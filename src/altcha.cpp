@@ -35,7 +35,9 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     if (opts.parallelism > 0) p.parallelism = opts.parallelism;
     if (opts.expiresAt  != 0) p.expiresAt   = static_cast<double>(opts.expiresAt);
     if (opts.data) {
-        auto data = json::parse(*opts.data);
+        // ordered_json: keep the caller's member order (signed for objects
+        // inside arrays)
+        auto data = nlohmann::ordered_json::parse(*opts.data);
         if (!data.is_object())
             throw std::invalid_argument("createChallenge: data must be a JSON object");
         p.data = data.dump();
@@ -678,7 +680,7 @@ VerifyServerSignatureResult verifyServerSignature(
 // ---------------------------------------------------------------------------
 
 Challenge challengeFromJson(const std::string& s) {
-    auto j = json::parse(s);
+    auto j = nlohmann::ordered_json::parse(s);
     Challenge ch;
     ch.parameters = json_utils::parametersFromJson(j.at("parameters"));
     ch.signature  = j.value("signature", std::string{});
@@ -686,10 +688,9 @@ Challenge challengeFromJson(const std::string& s) {
 }
 
 std::string challengeToJson(const Challenge& ch, bool pretty) {
-    std::map<std::string, json> m;
-    m["parameters"] = json_utils::parametersToJson(ch.parameters);
-    if (!ch.signature.empty()) m["signature"] = ch.signature;
-    json j(m);
+    nlohmann::ordered_json j = nlohmann::ordered_json::object();
+    j["parameters"] = json_utils::parametersToJson(ch.parameters);
+    if (!ch.signature.empty()) j["signature"] = ch.signature;
     return pretty ? j.dump(2) : j.dump();
 }
 

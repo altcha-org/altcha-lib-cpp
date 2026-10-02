@@ -595,6 +595,42 @@ static const char* kJsExtraKeyChallenge =
     R"("salt":"4613e8def9ae0baae983c5f76d2dc370"},)"
     R"("signature":"104bc438c41fe78f76fe9f0e901abeed7831a9eb541ea18b837e594770b3d97a"})";
 
+// Issued by altcha-lib (JS) v2 createChallenge (SHA-256, cost 10, keyPrefix
+// "0", "sig-secret"). JSON.stringify emits array-index keys first ("2" before
+// "10"; "01" and "4294967295" are not indices), sorts the rest by UTF-16 code
+// units (U+1F600 before U+FB01), and sortKeys leaves objects inside arrays in
+// insertion order. Top-level data keys are shuffled here; JS verifies it.
+static const char* kJsMemberOrderChallenge =
+    R"({"parameters":{"algorithm":"SHA-256","cost":10,"data":{"\ufb01":1,"b":1,)"
+    R"("list":[{"z":1,"7":0,"a":{"y":1,"x":2}}],"4294967295":4,"01":3,"10":1,"2":2,)"
+    R"("\ud83d\ude00":2},"keyLength":32,"keyPrefix":"0",)"
+    R"("nonce":"3239687137492b1427545e185407dc8d","salt":"29ce7b981fe2820716c37a214d032ab0"},)"
+    R"("signature":"2fb52909925dce9260e8267f5b364da2980b4d5ebedbb178cabb25497ac9b01a"})";
+
+static void testCanonicalJsonMemberOrderMatchesJs() {
+    TEST("Canonical JSON: index keys, UTF-16 order, objects in arrays match JS")
+
+    Solution sol;
+    sol.counter    = 21;
+    sol.derivedKey = "0f39af33c42e506b59b9572a051e93fde1028349a1598f9c7aec232e4cb6cba2";
+
+    auto ch = challengeFromJson(kJsMemberOrderChallenge);
+    ASSERT(verifySolution(ch, sol, "sig-secret").verified);
+
+    // Survives a C++ serialization round trip
+    auto ch2 = challengeFromJson(challengeToJson(ch));
+    ASSERT(verifySolution(ch2, sol, "sig-secret").verified);
+
+    // Member order inside arrays is signed (sortKeys does not reorder it)
+    auto swapped = std::string(kJsMemberOrderChallenge);
+    swapped.replace(swapped.find(R"({"y":1,"x":2})"), 13, R"({"x":2,"y":1})");
+    auto res = verifySolution(challengeFromJson(swapped), sol, "sig-secret");
+    ASSERT(!res.verified);
+    ASSERT(res.invalidSignature);
+
+    END_TEST
+}
+
 static void testCanonicalJsonMatchesJs() {
     TEST("Canonical JSON: data, zero fields, extra keys match JS signature")
 
@@ -692,7 +728,7 @@ static void testCreateWithOptions() {
     auto ch = challengeFromJson(challengeToJson(createChallenge(opts)));
     ASSERT(ch.signature.size() == 96);               // SHA-384 hex
     ASSERT(ch.parameters.keySignature.size() == 96);
-    ASSERT(ch.parameters.data == std::string(R"({"tags":["a","b"],"userId":"42"})"));
+    ASSERT(ch.parameters.data == std::string(R"({"userId":"42","tags":["a","b"]})"));
 
     SolveChallengeOptions solveOpts;
     solveOpts.counterMode = CounterMode::String;
@@ -917,6 +953,7 @@ int main() {
     testShaKeyLengthMatchesJs();
     testKeyPrefixEdgeCasesMatchJs();
     testCanonicalJsonMatchesJs();
+    testCanonicalJsonMemberOrderMatchesJs();
     testJsOptionsInterop();
     testCreateWithOptions();
     testParseVerificationData();

@@ -296,7 +296,7 @@ std::string       str = altcha::solutionToJson(sol, /*pretty=*/false);
 altcha::ServerSignaturePayload p = altcha::serverSignaturePayloadFromJson(str);
 ```
 
-`challengeFromJson` keeps every parameter so it stays covered by the signature. `data` and unknown keys are stored as raw JSON (`parameters.data`, `parameters.extra`). Present `memoryCost`/`parallelism`/`expiresAt` values are kept even when `0`. The signature is computed over the same canonical JSON as altcha-lib (`JSON.stringify` with recursively sorted keys and JS number formatting).
+`challengeFromJson` keeps every parameter so it stays covered by the signature. `data` and unknown keys are stored as raw JSON with their member order preserved (`parameters.data`, `parameters.extra`). Present `memoryCost`/`parallelism`/`expiresAt` values are kept even when `0`. The signature is computed over the same canonical JSON as altcha-lib: `JSON.stringify(sortKeys(parameters))`. That means object keys are sorted recursively by UTF-16 code units, but objects inside arrays keep their order; array-index keys such as `"2"` and `"10"` come first in numeric order; and numbers use JS formatting.
 
 ## CLI
 
