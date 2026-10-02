@@ -159,6 +159,44 @@ static void testExpiredChallenge() {
     END_TEST
 }
 
+static void testExpirySemanticsMatchJs() {
+    TEST("Expiry: fractional seconds, negative expires, 0 means no expiry")
+
+    CreateChallengeOptions opts;
+    opts.algorithm = "SHA-256";
+    opts.cost      = 10;
+    opts.counter   = 0;
+    opts.hmacSignatureSecret = "secret";
+
+    auto ch  = createChallenge(opts);
+    auto sol = solveChallenge(ch);
+    ASSERT(sol.has_value());
+
+    const double nowUnix = std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+
+    // 10 ms ago, usually within the current whole second: still expired
+    ch.parameters.expiresAt = nowUnix - 0.01;
+    ASSERT(verifySolution(ch, *sol, "secret").expired);
+
+    // Negative timestamps are expired (JS: truthy and in the past)
+    opts.expiresAt = -5;
+    auto neg = createChallenge(opts);
+    ASSERT(neg.parameters.expiresAt == -5.0);
+    auto res = verifySolution(neg, *sol, "secret");
+    ASSERT(res.expired);
+    ASSERT(!res.verified);
+
+    // A present 0 skips the expiry check; it was not signed, so the
+    // signature check fails instead
+    ch.parameters.expiresAt = 0.0;
+    res = verifySolution(ch, *sol, "secret");
+    ASSERT(!res.expired);
+    ASSERT(res.invalidSignature);
+
+    END_TEST
+}
+
 static void testTamperedSignatureDetected() {
     TEST("Tampered challenge signature detected")
 
@@ -824,6 +862,7 @@ int main() {
     testDeterministicChallenge();
     testMultiThreadedSolver();
     testExpiredChallenge();
+    testExpirySemanticsMatchJs();
     testTamperedSignatureDetected();
     testJsonRoundtrip();
     testKeySignatureFastPath();

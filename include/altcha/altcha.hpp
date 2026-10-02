@@ -26,7 +26,7 @@ struct ChallengeParameters {
     // signed, as altcha-lib (JS) does.
     std::optional<uint32_t> memoryCost;
     std::optional<uint32_t> parallelism;
-    std::optional<double>   expiresAt;   // unix timestamp (seconds); <= 0 = no expiry
+    std::optional<double>   expiresAt;   // unix timestamp (seconds); 0 = no expiry
 
     // Raw JSON value of the "data" parameter (e.g. R"({"a":1})"), if present
     std::optional<std::string> data;

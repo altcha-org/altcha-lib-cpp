@@ -33,7 +33,7 @@ Challenge createChallenge(const CreateChallengeOptions& opts) {
     p.keyLength  = opts.keyLength > 0 ? opts.keyLength : 32;
     if (opts.memoryCost  > 0) p.memoryCost  = opts.memoryCost;
     if (opts.parallelism > 0) p.parallelism = opts.parallelism;
-    if (opts.expiresAt   > 0) p.expiresAt   = static_cast<double>(opts.expiresAt);
+    if (opts.expiresAt  != 0) p.expiresAt   = static_cast<double>(opts.expiresAt);
     if (opts.data) {
         auto data = json::parse(*opts.data);
         if (!data.is_object())
@@ -379,8 +379,9 @@ VerifyResult verifySolution(
 
     const auto& p = challenge.parameters;
 
-    // 1. Check expiry
-    if (p.expiresAt && *p.expiresAt > 0 && *p.expiresAt < helpers::nowSeconds()) {
+    // 1. Check expiry. As in altcha-lib: any non-zero expiresAt (including
+    //    negative) is compared against fractional seconds.
+    if (p.expiresAt && *p.expiresAt != 0 && *p.expiresAt < helpers::nowUnixSeconds()) {
         result.expired = true;
         result.time    = helpers::nowMs() - startMs;
         return result;

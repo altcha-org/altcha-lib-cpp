@@ -29,8 +29,11 @@ std::string hmacHex(const std::string& algorithm,
 // Random bytes
 std::vector<uint8_t> randomBytes(size_t n);
 
-// Current time as unix timestamp in seconds
+// Current time as unix timestamp in whole seconds (floor)
 int64_t nowSeconds();
+
+// Current time as fractional unix timestamp (ms resolution, = Date.now()/1000)
+double nowUnixSeconds();
 
 // Current time in milliseconds (monotonic)
 double nowMs();
